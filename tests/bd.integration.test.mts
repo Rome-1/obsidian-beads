@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
 	bdAssigneeNames,
 	bdBlocked,
@@ -31,6 +31,7 @@ import {
 	type BdOptions,
 } from "../src/bd.ts";
 import { buildLineage, DEFAULT_LINEAGE_OPTIONS } from "../src/lineage.ts";
+import { projectRoot } from "../src/projects.ts";
 import {
 	EMPTY_FILTER,
 	NO_ASSIGNEE,
@@ -97,6 +98,16 @@ after(() => {
 
 const create = (title: string) =>
 	bdCreate(opts, { title, type: "task", priority: 2 });
+
+test("project paths pointing directly to .beads can read the workspace", { skip }, async () => {
+	const id = await create("ready from a .beads path");
+	const database = join(dir, ".beads");
+	for (const path of [dir, database, database + sep]) {
+		const cwd = projectRoot(path);
+		assert.equal(cwd, dir, path);
+		assert.ok((await bdReady({ ...opts, cwd }, 0)).some((bead) => bead.id === id));
+	}
+});
 
 test("text fields round-trip verbatim through bd update / bd show", { skip }, async () => {
 	const id = await create("text fields");

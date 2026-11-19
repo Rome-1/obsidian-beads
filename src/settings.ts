@@ -36,12 +36,12 @@ export const DEFAULT_SETTINGS: BeadsSettings = {
 };
 
 const BD_PATH_DESC =
-	'Path to the bd executable. If a project\'s "Test" fails with "not found", run `which bd` in a terminal and paste the full path here — apps launched from the GUI often don\'t inherit your shell PATH.';
+	'Path to the bd executable. If "Check bd version" fails with "not found", run `which bd` in a terminal and paste the full path here — apps launched from the GUI often don\'t inherit your shell PATH.';
 const INTERVAL_DESC =
 	"Seconds between automatic refreshes (0 to disable). With live updates on, the pane refreshes the moment a bead changes, and this only sets how often it checks for changes the journal can't see, such as a sync.";
 const HIDDEN_DESC =
 	"Assignees bd knows about that the pane's assignee box shouldn't suggest — one per line. Use * as a wildcard (e.g. harness-*). The × on a suggestion adds its name here. Typing a hidden name still filters for it.";
-const PROJECTS_DESC = "Each project is a name and the directory that contains its .beads/ database.";
+const PROJECTS_DESC = "Enter the project folder or its .beads/ folder. Check bd version runs bd --version from the entered folder.";
 
 export class BeadsSettingTab extends PluginSettingTab {
 	constructor(
@@ -219,7 +219,7 @@ export class BeadsSettingTab extends PluginSettingTab {
 		for (const p of this.draft) this.renderProject(new Setting(list), p);
 	}
 
-	/** A project row: name, path, Test, Remove. */
+	/** A project row: name, path, version check, and removal. */
 	private renderProject(row: Setting, p: BeadsProject & { saved: string | null }): void {
 		row
 			.addText((text) =>
@@ -241,14 +241,14 @@ export class BeadsSettingTab extends PluginSettingTab {
 					}),
 			)
 			.addButton((btn) =>
-				btn.setButtonText("Test").onClick(async () => {
+				btn.setButtonText("Check bd version").onClick(async () => {
 					if (!p.path) {
 						new Notice("Beads: set the project's path first.");
 						return;
 					}
 					try {
 						const v = await bdVersion({ bdPath: this.plugin.settings.bdPath, cwd: p.path });
-						new Notice(`Beads: OK — ${v}`);
+						new Notice(`Beads: ${v}`);
 					} catch (e) {
 						new Notice(`Beads: ${(e as Error).message}`);
 					}

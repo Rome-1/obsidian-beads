@@ -1,9 +1,17 @@
-import { basename } from "path";
+import { existsSync } from "fs";
+import { basename, dirname, join } from "path";
 
-/** One bd workspace: a name to pick it by and the directory containing `.beads/`. */
+/** One bd workspace: a name and a path to its root or `.beads/`. */
 export interface BeadsProject {
 	name: string;
 	path: string;
+}
+
+/** The directory from which to run bd and watch its `.beads/` folder. */
+export function projectRoot(path: string | undefined): string | null {
+	if (!path) return null;
+	if (existsSync(join(path, ".beads"))) return path;
+	return basename(path) === ".beads" && existsSync(path) ? dirname(path) : null;
 }
 
 /** `base`, or `base 2`, `base 3`… — the first not already taken. */

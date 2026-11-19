@@ -74,4 +74,5 @@ declare module "fs" {
 declare module "path" {
 	function join(...paths: string[]): string;
 	function basename(path: string): string;
+	function dirname(path: string): string;
 }

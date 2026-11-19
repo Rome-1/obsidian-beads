@@ -19,7 +19,7 @@ import { registerBeadsCodeBlock } from "./codeblock";
 import { BeadsFeed, FeedStatus } from "./feed";
 import { JournalRecord, affectsCounts } from "./journal";
 import { parsePatterns, parseSavedAssignees } from "./filter";
-import { BeadsProject, migrateProjects, projectFor } from "./projects";
+import { BeadsProject, migrateProjects, projectFor, projectRoot } from "./projects";
 
 export default class BeadsPlugin extends Plugin {
 	settings!: BeadsSettings;
@@ -159,8 +159,8 @@ export default class BeadsPlugin extends Plugin {
 	 * when it has no usable root.
 	 */
 	bdOptions(name?: string): BdOptions | null {
-		const root = this.project(name)?.path;
-		if (!root || !existsSync(join(root, ".beads"))) return null;
+		const root = projectRoot(this.project(name)?.path);
+		if (!root) return null;
 		return { bdPath: this.settings.bdPath, cwd: root };
 	}
 

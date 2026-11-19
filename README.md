@@ -79,9 +79,9 @@ Settings → Community plugins → Browse → search **"Beads"** → Install →
 
 ## Usage
 
-1. Open **Settings → Beads**, click **Add project**, and set its path to a directory
-   that contains a `.beads/` database (added for you if your vault folder has one).
-   Click the project's **Test** to confirm `bd` is reachable.
+1. Open **Settings → Beads**, click **Add project**, and enter the project folder
+   or its `.beads/` folder. If your vault folder contains a `.beads/` database,
+   the plugin adds it for you. **Check bd version** confirms `bd` is reachable.
 2. Open the pane: click the **list-checks** ribbon icon, or run **"Beads: Open pane"**
    from the command palette. Switch tabs (Ready / In progress / Blocked /
    Closed) and use **Load more** to page through long lists.
@@ -94,12 +94,12 @@ Settings → Community plugins → Browse → search **"Beads"** → Install →
 
 ## Multiple projects
 
-Each project is a name and a directory containing `.beads/`. Add, rename, and remove
-them under **Settings → Beads → Projects**; names must be unique. One project is
-**active** at a time: the pane, its filters and counts, the status bar, and live updates
-all follow it. Switch with **Active project** in settings, *Beads: Switch project*, or
-the dropdown that appears in the pane header once you have two or more projects. With
-more than one, the status bar names the active project.
+Each project has a name and a path to its project folder or `.beads/` folder. Add,
+rename, and remove projects under **Settings → Beads → Projects**. Each name must
+be unique. The pane, its filters and counts, the status bar, and live updates
+all follow the **active** project. Switch with **Active project** in settings,
+*Beads: Switch project*, or the dropdown that appears in the pane header once you
+have two or more projects. With more than one, the status bar names the active project.
 
 A bead editor or lineage tab stays with the project it was opened from, so switching
 doesn't change what an open tab shows. Such a tab updates live only while its project
@@ -185,7 +185,7 @@ local reader, it is still in preview, and today it refuses the default embedded 
 | Setting | Default | Description |
 | --- | --- | --- |
 | Active project | *(first project)* | The project the pane, status bar, and live updates follow. |
-| Projects | *(empty)* | A name and an absolute path to the directory containing `.beads/`, for each `bd` workspace. **Test** runs `bd --version` there. |
+| Projects | *(empty)* | A name and an absolute path to the project folder or its `.beads/` folder. **Check bd version** runs `bd --version` in the entered folder. |
 | `bd` binary path | `bd` | Path to the `bd` executable. If not found, use the full path from `which bd` (see Troubleshooting). |
 | Auto-refresh interval | `30` | Seconds between refreshes (`0` disables). With live updates on, how often to check for changes the journal can't see, such as a sync. |
 | Live updates | — | Shows whether the pane is following the events journal, and offers to turn it on. |
@@ -193,12 +193,11 @@ local reader, it is still in preview, and today it refuses the default embedded 
 
 ## Troubleshooting
 
-- **"bd binary not found" / the pane is empty and a project's *Test* fails.** GUI-launched
+- **"bd binary not found" / the pane is empty and *Check bd version* fails.** GUI-launched
   apps often don't inherit your shell `PATH`, so the default `bd` can't be resolved. Run
   `which bd` in a terminal and paste the full path into **Settings → Beads → bd binary
   path**.
-- **"No bd database here."** A project's path must be a directory that contains a
-  `.beads/` folder. Point it at your `bd` project (not necessarily your vault).
+- **"No bd database here."** Set the path to your `bd` project folder or its `.beads/` folder.
 - **`bd` won't close a blocked issue.** It won't close an issue that still has open
   blockers; the error is shown as a notice. Close its blockers first (the editor tab
   lists them under **Blocked by** — click one to jump to it).
@@ -207,7 +206,7 @@ local reader, it is still in preview, and today it refuses the default embedded 
   the dot beside the pane title to see which mode it is in and why. With bd 1.3.0+, turn
   on [live updates](#live-updates).
 - **The status bar says "● bd error".** `bd` failed (not found, or the store is broken).
-  Hover it for the message, and use the project's **Test** in settings.
+  Hover it for the message, and use **Check bd version** in settings to check the executable.
 
 ## Security
 
