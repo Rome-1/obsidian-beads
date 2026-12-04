@@ -19,8 +19,10 @@ export interface RelationsContext {
 	app: App;
 	/** The bead whose dependencies and comments are shown. */
 	id: string;
-	/** Current bd options, or null when the tab's project has no usable path. */
-	opts(): BdOptions | null;
+	/** The options the bead was read with; every read here uses them. */
+	opts: BdOptions;
+	/** Options for a write, or null (after a notice) if the project has moved. */
+	writeOpts(): BdOptions | null;
 	openBead(id: string): void;
 	/** Read on each render: the "Render bead text with Obsidian's renderer" setting. */
 	obsidianRenderer(): boolean;
@@ -89,11 +91,8 @@ export class BeadRelations {
 
 	/** Run one bd write; on failure show bd's message and leave the UI as it was. */
 	private async write(what: string, fn: (opts: BdOptions) => Promise<void>): Promise<boolean> {
-		const opts = this.ctx.opts();
-		if (!opts) {
-			new Notice("Beads: this bead's project has no usable path.");
-			return false;
-		}
+		const opts = this.ctx.writeOpts();
+		if (!opts) return false;
 		try {
 			await fn(opts);
 		} catch (e) {
@@ -107,8 +106,7 @@ export class BeadRelations {
 	// --- dependencies ------------------------------------------------------
 
 	async refreshDeps(): Promise<void> {
-		const opts = this.ctx.opts();
-		if (!opts) return;
+		const opts = this.ctx.opts;
 		const seq = ++this.depsSeq;
 		try {
 			const [blockedBy, blocks] = await Promise.all([
@@ -187,8 +185,7 @@ export class BeadRelations {
 	}
 
 	private async loadCandidates(): Promise<void> {
-		const opts = this.ctx.opts();
-		if (!opts) return;
+		const opts = this.ctx.opts;
 		try {
 			this.candidates = await bdListOpen(opts);
 		} catch (e) {
@@ -216,8 +213,7 @@ export class BeadRelations {
 	// --- comments (markdown) -------------------------------------------------
 
 	async refreshComments(): Promise<void> {
-		const opts = this.ctx.opts();
-		if (!opts) return;
+		const opts = this.ctx.opts;
 		const seq = ++this.commentsSeq;
 		const el = this.commentsList;
 		let comments;

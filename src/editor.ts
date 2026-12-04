@@ -57,6 +57,8 @@ export class BeadEditorView extends ItemView {
 	private textFields: MarkdownFieldHandle[] = [];
 	private relations: BeadRelations | null = null;
 	private metaEl: HTMLElement | null = null;
+	/** The options the shown bead was read with; every write to it uses these. */
+	private loadedOpts: BdOptions | null = null;
 	/** The unsent comment; outlives re-renders of this tab. */
 	private commentDraft = "";
 
@@ -126,6 +128,18 @@ export class BeadEditorView extends ItemView {
 
 	private resolveOpts(): BdOptions | null {
 		return this.project === null ? null : this.plugin.bdOptions(this.project);
+	}
+
+	/**
+	 * Options for a write to the shown bead: the ones it was read with, and only
+	 * while the project still points there. A project repointed to another
+	 * clone can hold the same ids, so a write must not follow it.
+	 */
+	private writeOpts(): BdOptions | null {
+		const loaded = this.loadedOpts;
+		if (loaded && sameTarget(loaded, this.resolveOpts())) return loaded;
+		new Notice("Beads: this project's settings changed since the bead was loaded. Reopen the bead to edit it.");
+		return null;
 	}
 
 	/** The project was renamed in settings. */
@@ -206,7 +220,7 @@ export class BeadEditorView extends ItemView {
 				if (!(quiet && this.isDirty())) this.message(`No issue found for ${this.id}.`, true);
 				return;
 			}
-			if (quiet && this.issue && this.relations) {
+			if (quiet && this.issue && this.relations && sameTarget(opts, this.loadedOpts)) {
 				if (modelsEqual(modelFromIssue(issue), modelFromIssue(this.issue))) {
 					this.issue = issue;
 					this.renderMeta(issue);
@@ -219,6 +233,7 @@ export class BeadEditorView extends ItemView {
 				}
 			}
 			this.issue = issue;
+			this.loadedOpts = opts;
 			this.render();
 			const leaf = this.leaf as unknown as { updateHeader?: () => void };
 			leaf.updateHeader?.();
@@ -376,13 +391,15 @@ export class BeadEditorView extends ItemView {
 		if (!addRow.childElementCount) addRow.remove();
 
 		// Provenance + dependencies + comments — only for an existing bead.
-		if (issue) {
+		const readOpts = this.loadedOpts;
+		if (issue && readOpts) {
 			this.metaEl = root.createDiv({ cls: "beads-editor-meta" });
 			this.renderMeta(issue);
 			this.relations = new BeadRelations(root, this, {
 				app: this.app,
 				id: issue.id,
-				opts: () => this.resolveOpts(),
+				opts: readOpts,
+				writeOpts: () => this.writeOpts(),
 				openBead: (id) => void this.plugin.openBead(id, this.project ?? undefined),
 				obsidianRenderer: () => this.plugin.settings.renderWithObsidian,
 				afterWrite: () => this.plugin.refreshViews(),
@@ -524,6 +541,8 @@ export class BeadEditorView extends ItemView {
 		}
 		const issue = this.issue;
 		if (!issue) return;
+		const target = this.writeOpts();
+		if (!target) return;
 		if (modelsEqual(this.model, this.orig)) {
 			new Notice("Beads: no changes.");
 			return;
@@ -547,7 +566,7 @@ export class BeadEditorView extends ItemView {
 			saveBtn.setText("Saving…");
 		}
 		try {
-			await bdUpdate(opts, issue.id, f);
+			await bdUpdate(target, issue.id, f);
 			new Notice(`Beads: updated ${issue.id}`);
 			this.plugin.refreshViews();
 			await this.reload(); // reflect canonical stored values (updated_at, etc.)
@@ -603,4 +622,8 @@ export class BeadEditorView extends ItemView {
 			}
 		}
 	}
+}
+
+function sameTarget(a: BdOptions | null, b: BdOptions | null): boolean {
+	return !!a && !!b && a.cwd === b.cwd && a.bdPath === b.bdPath;
 }
