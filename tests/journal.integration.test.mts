@@ -127,11 +127,15 @@ test("bdJournalHead reads the head from a pruned or emptied journal, in both JSO
 	assert.equal(await bdJournalHead(enveloped(opts)), 4);
 });
 
-test("real create/update/dep/comment/close/delete records patch the tabs to what bd lists", { skip }, async () => {
+test("real create/update/dep/comment/close/delete and custom-status records patch the tabs to what bd lists", { skip }, async () => {
 	const opts = await journaledDb();
 	const a = await create(opts, "a");
 	const b = await create(opts, "b");
 	const gone = await create(opts, "gone");
+	// Since bd 1.3.1 Ready holds custom `active` statuses but not `wip` ones.
+	bd(opts, "config", "set", "status.custom", "triaged:active,qa_testing:wip");
+	const custom = await create(opts, "custom status");
+	await bdUpdate(opts, custom, { status: "triaged" });
 
 	const limit = 50;
 	const load = async (): Promise<Record<TabKey, BeadIssue[]>> => ({
@@ -143,6 +147,9 @@ test("real create/update/dep/comment/close/delete records patch the tabs to what
 	const tabs = Object.fromEntries(
 		Object.entries(await load()).map(([k, issues]) => [k, { issues, hasMore: false, loaded: true }]),
 	) as Record<TabKey, TabList>;
+	if (v && versionAtLeast(v, [1, 3, 1])) {
+		assert.ok(tabs.ready.issues.some((i) => i.id === custom), "a triaged bead starts in Ready");
+	}
 	const since = await bdJournalHead(opts);
 
 	await bdUpdate(opts, a, { status: "in_progress", assignee: "alice", addLabels: ["x"] });
@@ -151,6 +158,7 @@ test("real create/update/dep/comment/close/delete records patch the tabs to what
 	bd(opts, "dep", "remove", a, b);
 	bd(opts, "close", b, "-r", "done");
 	bd(opts, "delete", "--force", gone);
+	await bdUpdate(opts, custom, { status: "qa_testing" });
 
 	const lines = tail(opts, since);
 	const recs = lines.map(parseRecord);

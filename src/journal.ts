@@ -114,6 +114,9 @@ export function applyRecord(
 			};
 			tab.issues = byPriority(tab.issues);
 			if (rec.op === "dep_add" || rec.op === "dep_remove") stale.add(key);
+			// A new status may be a custom one whose category only bd knows
+			// (`triaged:active` -> `qa_testing:wip` leaves Ready).
+			if (fit === "maybe" && old.status !== rec.issue.status) stale.add(key);
 		} else if (fit === "yes" && !tab.hasMore) {
 			tab.issues = byPriority([...tab.issues, rec.issue]);
 		} else {

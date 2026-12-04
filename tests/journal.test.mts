@@ -115,6 +115,12 @@ test("applyRecord leaves a custom-status bead in Ready for bd to settle (bd >= 1
 	assert.ok(!stale.has("closed"));
 });
 
+test("applyRecord re-reads Ready when a row moves to a status only bd can place", () => {
+	const t = tabs({ ready: [issue({ id: "bd-a1", status: "triaged" })] });
+	const stale = applyRecord(t, rec({ issue_id: "bd-a1", issue: issue({ id: "bd-a1", status: "qa_testing" }) }));
+	assert.ok(stale.has("ready"), "qa_testing may be a wip status, which bd keeps out of Ready");
+});
+
 test("applyRecord never touches a tab that isn't loaded", () => {
 	const t = tabs({ closed: [issue({ id: "bd-a1", status: "closed" })] });
 	t.closed.loaded = false;
