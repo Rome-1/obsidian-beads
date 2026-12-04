@@ -61,6 +61,7 @@ export class BeadEditorView extends ItemView {
 	private loadedOpts: BdOptions | null = null;
 	/** The unsent comment; outlives re-renders of this tab. */
 	private commentDraft = "";
+	private commentDraftRev = 0;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -98,7 +99,7 @@ export class BeadEditorView extends ItemView {
 		this.project ??= this.plugin.settings.activeProject;
 		if (state && typeof state.id === "string" && state.id !== this.id) {
 			this.id = state.id;
-			this.commentDraft = "";
+			this.setCommentDraft("");
 		}
 		if (state && state.create) this.creating = true;
 		await super.setState(state, result);
@@ -405,13 +406,19 @@ export class BeadEditorView extends ItemView {
 				afterWrite: () => this.plugin.refreshViews(),
 				draft: {
 					get: () => this.commentDraft,
-					set: (text) => (this.commentDraft = text),
+					set: (text) => this.setCommentDraft(text),
+					rev: () => this.commentDraftRev,
 				},
 			});
 			void this.relations.refresh();
 		} else {
 			titleInput.focus();
 		}
+	}
+
+	private setCommentDraft(text: string): void {
+		this.commentDraft = text;
+		this.commentDraftRev++;
 	}
 
 	private renderMeta(issue: BeadIssue): void {

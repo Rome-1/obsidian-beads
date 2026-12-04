@@ -31,7 +31,12 @@ export interface RelationsContext {
 	/** After a successful write: let the panes and embeds re-read. */
 	afterWrite(): void;
 	/** The unsent comment, kept by the editor so a re-render doesn't drop it. */
-	draft: { get(): string; set(text: string): void };
+	draft: {
+		get(): string;
+		set(text: string): void;
+		/** Bumped on every change, from this panel or a later one. */
+		rev(): number;
+	};
 }
 
 /**
@@ -50,6 +55,7 @@ export class BeadRelations {
 	private readonly commentsList: HTMLElement;
 	/** Owns the comment markdown renders; replaced on every comments refresh. */
 	private md: Component | null = null;
+	private disposed = false;
 	private depsSeq = 0;
 	private commentsSeq = 0;
 	/** Ids that may not be added as blockers: this bead and its current blockers. */
@@ -80,6 +86,7 @@ export class BeadRelations {
 	}
 
 	dispose(): void {
+		this.disposed = true;
 		this.dropMarkdown();
 		// Any read still in flight finds a newer seq and drops its result.
 		this.depsSeq++;
@@ -277,7 +284,11 @@ export class BeadRelations {
 			if (!text || btn.disabled) return;
 			btn.disabled = true;
 			area.disabled = true;
+			const rev = this.ctx.draft.rev();
 			const ok = await this.write("add comment", (o) => bdCommentAdd(o, this.ctx.id, text));
+			// The tab re-rendered (Revert, a reload) while this was in flight: the
+			// draft and the DOM now belong to a newer composer.
+			if (this.disposed || this.ctx.draft.rev() !== rev) return;
 			area.disabled = false;
 			if (ok) {
 				area.value = "";
