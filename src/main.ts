@@ -26,7 +26,7 @@ import {
 	VIEW_TYPE_BEADS_LINEAGE,
 } from "./types";
 import { BdError, BdOptions, bdCreate, bdReadyCount, invalidateReadCache } from "./bd";
-import { draftFromSelection, replaceRange } from "./selection";
+import { draftFromSelection, replaceRange, replacementText } from "./selection";
 import { registerBeadsCodeBlock } from "./codeblock";
 import { BeadsFeed, FeedStatus } from "./feed";
 import { JournalRecord, affectsCounts } from "./journal";
@@ -360,7 +360,7 @@ export default class BeadsPlugin extends Plugin {
 			return;
 		}
 		this.refreshViews();
-		if (await this.replaceSelection(file, from, to, selection, id)) {
+		if (await this.replaceSelection(file, from, to, selection, replacementText(selection, id))) {
 			new Notice(`Beads: created ${id}`);
 		} else {
 			new Notice(`Beads: created ${id}, but the note changed meanwhile, so the selection was left as is.`, 8000);

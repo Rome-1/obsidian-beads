@@ -10,13 +10,26 @@ export interface BeadDraft {
 	description: string;
 }
 
+/** The first non-empty line split into its indent plus block marker and the text after them. */
+function firstLine(selection: string): { prefix: string; rest: string } {
+	const line = selection.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
+	const indent = line.slice(0, line.length - line.trimStart().length);
+	const body = line.trim();
+	const marker = LEAD.exec(body)?.[0] ?? "";
+	return { prefix: indent + marker, rest: body.slice(marker.length) };
+}
+
+/** What replaces the selection: the first line's block marker, then the id, so a task line stays a task line. */
+export function replacementText(selection: string, id: string): string {
+	return firstLine(selection).prefix + id;
+}
+
 /**
  * The first non-empty line, minus block markers, capped at MAX_TITLE on a
  * word boundary. null when nothing readable is left (a selection of `---`).
  */
 export function deriveTitle(selection: string): string | null {
-	const line = selection.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
-	let title = line.trim().replace(LEAD, "").replace(/\s+/g, " ").trim();
+	let title = firstLine(selection).rest.replace(/\s+/g, " ").trim();
 	if (!/[\p{L}\p{N}]/u.test(title)) return null;
 	if (title.length > MAX_TITLE) {
 		const cut = title.slice(0, MAX_TITLE - 1);

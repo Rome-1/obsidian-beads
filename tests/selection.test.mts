@@ -6,6 +6,7 @@ import {
 	draftFromSelection,
 	obsidianUri,
 	replaceRange,
+	replacementText,
 	sourceLink,
 } from "../src/selection.ts";
 
@@ -63,4 +64,20 @@ test("replaceRange swaps the range only when it still holds the expected text", 
 	assert.equal(replaceRange("a fox b", 2, 5, "foo", "x-1"), null);
 	assert.equal(replaceRange("a foo", 2, 9, "foo", "x-1"), null);
 	assert.equal(replaceRange("foo", -1, 2, "fo", "x-1"), null);
+});
+
+test("the replacement keeps the first line's block marker and indent", () => {
+	assert.equal(replacementText("- [ ] Write it", "demo-p0w"), "- [ ] demo-p0w");
+	assert.equal(replacementText("# Heading", "x-1"), "# x-1");
+	assert.equal(replacementText("> quoted", "x-1"), "> x-1");
+	assert.equal(replacementText("1. step", "x-1"), "1. x-1");
+	assert.equal(replacementText("- item", "x-1"), "- x-1");
+	assert.equal(replacementText("> - nested", "x-1"), "> - x-1");
+	assert.equal(replacementText("  - indented", "x-1"), "  - x-1");
+});
+
+test("multi-line and plain selections: first line's marker only; no marker, bare id", () => {
+	assert.equal(replacementText("- [x] a\n- b\n- c", "x-1"), "- [x] x-1");
+	assert.equal(replacementText("\n\n## Late start\nbody", "x-1"), "## x-1");
+	assert.equal(replacementText("plain words", "x-1"), "x-1");
 });
