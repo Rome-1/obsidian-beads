@@ -398,6 +398,20 @@ export async function bdDepList(
 	return parseIssues(stdout);
 }
 
+/**
+ * Exactly these beads, in any status (`bd list --id`). Unlike `bd show`, an ID
+ * that doesn't exist is left out instead of failing the call, and a partial ID
+ * never resolves to a longer one, so the result says which IDs are real.
+ */
+export async function bdIssuesById(opts: BdOptions, ids: string[]): Promise<BeadIssue[]> {
+	if (ids.length === 0) return [];
+	const { stdout } = await run(
+		["list", "--json", "--no-pager", "--all", "--limit", "0", `--id=${ids.join(",")}`],
+		opts,
+	);
+	return parseIssues(stdout);
+}
+
 // --- Code-block reads (cached, clamped, serialized) ----------------------
 
 export async function bdReadyCached(

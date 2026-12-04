@@ -24,6 +24,7 @@ import {
 	bdDepList,
 	bdDepRemove,
 	bdErrorText,
+	bdIssuesById,
 	bdLabelNames,
 	bdHeadCommit,
 	bdReady,
@@ -180,6 +181,16 @@ test("dep add refuses a cycle or a self-dependency with bd's own message", { ski
 	await assert.rejects(bdDepAdd(opts, b, a), (e) => /cycle/.test(bdErrorText(e)));
 	await assert.rejects(bdDepAdd(opts, a, a), (e) => /self-dependency/.test(bdErrorText(e)));
 	assert.deepEqual(await bdDepList(opts, b, "down"), [], "the refused edge was not stored");
+});
+
+test("dep add stores an edge to a missing id that dep list hides; bdIssuesById tells real ids apart", { skip }, async () => {
+	const [a, b] = await Promise.all([create("typed a"), create("typed b")]);
+	const hash = b.slice(b.indexOf("-") + 1);
+	// Pin the bd behaviour the editor guards against: the edge is stored, but invisible.
+	await bdDepAdd(opts, a, `zz-${hash}`);
+	assert.deepEqual(await bdDepList(opts, a, "down"), []);
+	// Only the exact, existing id comes back: not a wrong prefix, not a bare hash.
+	assert.deepEqual((await bdIssuesById(opts, [b, `zz-${hash}`, hash])).map((i) => i.id), [b]);
 });
 
 test("lineage over real bd keeps every edge of a diamond, oriented prerequisite -> dependent", { skip }, async () => {

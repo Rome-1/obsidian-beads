@@ -11,7 +11,9 @@ import {
 	bdDepList,
 	bdDepRemove,
 	bdErrorText,
+	bdIssuesById,
 	bdListOpen,
+	BdError,
 	BdOptions,
 } from "./bd";
 
@@ -201,7 +203,14 @@ export class BeadRelations {
 			return;
 		}
 		input.disabled = true;
-		const ok = await this.write("add blocker", (o) => bdDepAdd(o, this.ctx.id, id));
+		const ok = await this.write("add blocker", async (o) => {
+			// bd stores an edge to any id, even one with no bead (it reads as an
+			// external ref), and `dep list` never shows it, so it couldn't be removed here.
+			if (!(await bdIssuesById(o, [id])).some((b) => b.id === id)) {
+				throw new BdError(`there is no bead ${id} in this project`);
+			}
+			await bdDepAdd(o, this.ctx.id, id);
+		});
 		input.disabled = false;
 		if (!ok) {
 			input.value = id;
