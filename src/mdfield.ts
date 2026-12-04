@@ -1,8 +1,12 @@
-import { App, setIcon } from "obsidian";
+import { App, Component, setIcon } from "obsidian";
 import { renderUntrustedMarkdown } from "./untrusted";
 
 export interface MarkdownFieldOptions {
 	app: App;
+	/** Owner of the render lifecycle (the editor view). */
+	owner: Component;
+	/** Read on each render: the "Render bead text with Obsidian's renderer" setting. */
+	obsidianRenderer: () => boolean;
 	label: string;
 	placeholder: string;
 	value: string;
@@ -18,7 +22,7 @@ export interface MarkdownFieldOptions {
 }
 
 export interface MarkdownFieldHandle {
-	/** Remove the edit-mode listeners (call before re-rendering the view). */
+	/** Unload the preview's render component and edit-mode listeners (call before re-rendering the view). */
 	dispose(): void;
 }
 
@@ -36,6 +40,7 @@ export function renderMarkdownField(
 	opts: MarkdownFieldOptions,
 ): MarkdownFieldHandle {
 	let value = opts.value;
+	let preview: Component | null = null;
 	let editing = false;
 	/** Removes the edit-mode pointer listeners (see showEditor). */
 	let detach: (() => void) | null = null;
@@ -49,6 +54,13 @@ export function renderMarkdownField(
 	toggle.addEventListener("mousedown", (e) => e.preventDefault());
 	const body = wrap.createDiv({ cls: "beads-mdfield-body" });
 
+	const dropPreview = (): void => {
+		if (preview) {
+			opts.owner.removeChild(preview);
+			preview = null;
+		}
+	};
+
 	const stopTracking = (): void => {
 		detach?.();
 		detach = null;
@@ -57,6 +69,7 @@ export function renderMarkdownField(
 	const showPreview = (): void => {
 		editing = false;
 		stopTracking();
+		dropPreview();
 		body.empty();
 		setIcon(toggle, "pencil");
 		toggle.setAttr("aria-label", `Edit ${opts.label.toLowerCase()}`);
@@ -73,18 +86,25 @@ export function renderMarkdownField(
 		const md = body.createDiv({ cls: "beads-md markdown-rendered" });
 		md.addEventListener("click", (e) => {
 			// Links are followed by renderUntrustedMarkdown's own handler.
-			if ((e.target as HTMLElement).closest("a")) return;
+			const target = e.target as HTMLElement;
+			if (target.closest("a")) return;
+			if (target.closest("button")) return; // e.g. the code-block copy button
 			// Selecting text to copy shouldn't flip into the editor.
 			const sel = window.getSelection();
 			if (sel && !sel.isCollapsed) return;
 			showEditor();
 		});
-		renderUntrustedMarkdown(opts.app, value, md);
+		preview = opts.owner.addChild(new Component());
+		void renderUntrustedMarkdown(opts.app, value, md, {
+			obsidianRenderer: opts.obsidianRenderer(),
+			owner: preview,
+		});
 	};
 
 	const showEditor = (focus = true): void => {
 		editing = true;
 		stopTracking();
+		dropPreview();
 		body.empty();
 		setIcon(toggle, "eye");
 		toggle.setAttr("aria-label", "Preview");
@@ -146,6 +166,9 @@ export function renderMarkdownField(
 	else showPreview();
 
 	return {
-		dispose: stopTracking,
+		dispose: () => {
+			stopTracking();
+			dropPreview();
+		},
 	};
 }

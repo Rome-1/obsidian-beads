@@ -23,6 +23,8 @@ export interface BeadsSettings {
 	hiddenAssignees: string[];
 	/** The user declined the in-pane offer to turn on the events journal. */
 	journalOfferDismissed: boolean;
+	/** Render bead text through Obsidian's note renderer, so other plugins run on it. */
+	renderWithObsidian: boolean;
 }
 
 export const DEFAULT_SETTINGS: BeadsSettings = {
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: BeadsSettings = {
 	savedAssignees: [],
 	hiddenAssignees: [],
 	journalOfferDismissed: false,
+	renderWithObsidian: false,
 };
 
 const BD_PATH_DESC =
@@ -41,6 +44,8 @@ const INTERVAL_DESC =
 	"Seconds between automatic refreshes (0 to disable). With live updates on, the pane refreshes the moment a bead changes, and this only sets how often it checks for changes the journal can't see, such as a sync.";
 const HIDDEN_DESC =
 	"Assignees bd knows about that the pane's assignee box shouldn't suggest — one per line. Use * as a wildcard (e.g. harness-*). The × on a suggestion adds its name here. Typing a hidden name still filters for it.";
+const RENDERER_DESC =
+	"Lets other installed plugins, such as Dataview, run on bead descriptions and comments, and lets bead text embed notes from this vault. Anyone who can write to the beads database, including by sync, can then run code in Obsidian. Turn it on only if you trust everyone who writes to it.";
 const PROJECTS_DESC = "Enter the project folder or its .beads/ folder. Check bd version runs bd --version from the entered folder.";
 
 export class BeadsSettingTab extends PluginSettingTab {
@@ -78,6 +83,11 @@ export class BeadsSettingTab extends PluginSettingTab {
 				control: { type: "textarea", key: "hiddenAssignees", placeholder: "harness-*", rows: 4 },
 			},
 			{
+				name: "Render bead text with Obsidian's renderer",
+				desc: RENDERER_DESC,
+				control: { type: "toggle", key: "renderWithObsidian" },
+			},
+			{
 				type: "list",
 				heading: "Projects",
 				addItem: { name: "Add project", action: () => void this.addProject() },
@@ -108,6 +118,7 @@ export class BeadsSettingTab extends PluginSettingTab {
 			s.refreshIntervalSec = Number.isFinite(n) && n >= 0 ? n : 0;
 		}
 		if (key === "hiddenAssignees") s.hiddenAssignees = parsePatterns(String(value));
+		if (key === "renderWithObsidian") s.renderWithObsidian = value === true;
 		await this.plugin.saveSettings();
 		if (key === "refreshIntervalSec") this.plugin.restartFeed();
 	}
@@ -158,6 +169,15 @@ export class BeadsSettingTab extends PluginSettingTab {
 					.onChange((value) => this.setControlValue("hiddenAssignees", value));
 				text.inputEl.rows = 4;
 			});
+
+		new Setting(containerEl)
+			.setName("Render bead text with Obsidian's renderer")
+			.setDesc(RENDERER_DESC)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.renderWithObsidian)
+					.onChange((value) => this.setControlValue("renderWithObsidian", value)),
+			);
 
 		new Setting(containerEl).setName("Projects").setHeading().setDesc(PROJECTS_DESC);
 		this.listEl = containerEl.createDiv();
