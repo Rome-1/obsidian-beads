@@ -87,3 +87,8 @@ test("description keeps the first line's indent and drops only edge blank lines"
 	assert.equal(d?.title, "code line");
 	assert.equal(d?.description, `    code line\n      more\n\n${sourceLink("V", "n.md")}`);
 });
+
+test("a one-line selection's description is only the backlink, even when indented", () => {
+	const d = draftFromSelection("  Buy milk  ", "V", "n.md");
+	assert.deepEqual(d, { title: "Buy milk", description: sourceLink("V", "n.md") });
+});
