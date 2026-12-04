@@ -842,3 +842,38 @@ select.beads-prop-input {
 	color: var(--text-error);
 	font-size: var(--font-ui-small);
 }
+
+/* Editor writes: add/remove a blocker, add a comment */
+.beads-dep-item .beads-dep-remove {
+	margin-left: auto;
+	flex: 0 0 auto;
+	opacity: 0;
+}
+.beads-dep-item:hover .beads-dep-remove,
+.beads-dep-remove:focus-visible {
+	opacity: 1;
+}
+.beads-dep-add {
+	margin-top: 4px;
+	width: 100%;
+	max-width: 340px;
+	font-size: var(--font-smaller);
+}
+.beads-bead-suggestion {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+.beads-comment-new {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 6px;
+	margin-top: 8px;
+}
+.beads-comment-input {
+	width: 100%;
+	min-height: 64px;
+	resize: vertical;
+	font-family: var(--font-text);
+}

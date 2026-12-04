@@ -56,6 +56,9 @@ export class BeadEditorView extends ItemView {
 	private revertBtn: HTMLButtonElement | null = null;
 	private textFields: MarkdownFieldHandle[] = [];
 	private relations: BeadRelations | null = null;
+	private metaEl: HTMLElement | null = null;
+	/** The unsent comment; outlives re-renders of this tab. */
+	private commentDraft = "";
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -91,7 +94,10 @@ export class BeadEditorView extends ItemView {
 	async setState(state: EditorState, result: ViewStateResult): Promise<void> {
 		if (state && typeof state.project === "string") this.project = state.project;
 		this.project ??= this.plugin.settings.activeProject;
-		if (state && typeof state.id === "string") this.id = state.id;
+		if (state && typeof state.id === "string" && state.id !== this.id) {
+			this.id = state.id;
+			this.commentDraft = "";
+		}
 		if (state && state.create) this.creating = true;
 		await super.setState(state, result);
 		await this.reload();
@@ -143,23 +149,22 @@ export class BeadEditorView extends ItemView {
 
 	/**
 	 * A bead changed outside this editor (`ids`, or null for "anything").
-	 * Reload if it is this bead and nothing is being edited; with unsaved
-	 * edits, say so instead of discarding them.
+	 * Re-read it if it is this bead (see `reload`).
 	 */
 	onExternalChange(ids: Set<string> | null): void {
 		// Live records describe the active project only.
 		if (!this.id || !this.issue || this.project !== this.plugin.settings.activeProject) return;
 		if (ids && !ids.has(this.id)) return;
-		if (this.isDirty()) {
-			this.contentEl.querySelector(".beads-editor-stale")?.remove();
-			const note = createDiv({
-				cls: "beads-editor-stale",
-				text: "This bead changed outside the editor. Revert to load the new version.",
-			});
-			this.contentEl.querySelector(".beads-editor-bar")?.after(note);
-			return;
-		}
 		void this.reload(true);
+	}
+
+	private markStale(): void {
+		this.contentEl.querySelector(".beads-editor-stale")?.remove();
+		const note = createDiv({
+			cls: "beads-editor-stale",
+			text: "This bead changed outside the editor. Revert to load the new version.",
+		});
+		this.contentEl.querySelector(".beads-editor-bar")?.after(note);
 	}
 
 	private isDirty(): boolean {
@@ -168,8 +173,10 @@ export class BeadEditorView extends ItemView {
 
 	/**
 	 * (Re)load the bead from bd and render it. Safe to call repeatedly.
-	 * `quiet`: a background refresh — keep what is shown on error, and don't
-	 * render over edits the user started while the read was in flight.
+	 * `quiet`: a background refresh — keep what is shown on error. When only
+	 * comments, dependencies or timestamps moved, refresh those in place and
+	 * keep the form; otherwise re-render, or with unsaved edits say the bead
+	 * changed instead of discarding them.
 	 */
 	private async reload(quiet = false): Promise<void> {
 		if (this.creating && !this.id) {
@@ -194,10 +201,22 @@ export class BeadEditorView extends ItemView {
 		try {
 			const issue = await bdShow(opts, this.id);
 			if (seq !== this.loadSeq) return;
-			if (quiet && this.isDirty()) return;
 			if (!issue) {
-				this.message(`No issue found for ${this.id}.`, true);
+				// Deleted: with unsaved edits, keep them on screen.
+				if (!(quiet && this.isDirty())) this.message(`No issue found for ${this.id}.`, true);
 				return;
+			}
+			if (quiet && this.issue && this.relations) {
+				if (modelsEqual(modelFromIssue(issue), modelFromIssue(this.issue))) {
+					this.issue = issue;
+					this.renderMeta(issue);
+					void this.relations.refresh();
+					return;
+				}
+				if (this.isDirty()) {
+					this.markStale();
+					return;
+				}
 			}
 			this.issue = issue;
 			this.render();
@@ -358,28 +377,34 @@ export class BeadEditorView extends ItemView {
 
 		// Provenance + dependencies + comments — only for an existing bead.
 		if (issue) {
-			const metaBits = [
-				issue.owner ? `owner ${issue.owner}` : "",
-				issue.created_at ? `created ${issue.created_at}` : "",
-				issue.updated_at ? `updated ${issue.updated_at}` : "",
-			].filter(Boolean);
-			if (metaBits.length) {
-				root.createDiv({
-					cls: "beads-editor-meta",
-					text: metaBits.join("  ·  "),
-				});
-			}
+			this.metaEl = root.createDiv({ cls: "beads-editor-meta" });
+			this.renderMeta(issue);
 			this.relations = new BeadRelations(root, this, {
 				app: this.app,
 				id: issue.id,
 				opts: () => this.resolveOpts(),
 				openBead: (id) => void this.plugin.openBead(id, this.project ?? undefined),
 				obsidianRenderer: () => this.plugin.settings.renderWithObsidian,
+				afterWrite: () => this.plugin.refreshViews(),
+				draft: {
+					get: () => this.commentDraft,
+					set: (text) => (this.commentDraft = text),
+				},
 			});
 			void this.relations.refresh();
 		} else {
 			titleInput.focus();
 		}
+	}
+
+	private renderMeta(issue: BeadIssue): void {
+		const bits = [
+			issue.owner ? `owner ${issue.owner}` : "",
+			issue.created_at ? `created ${issue.created_at}` : "",
+			issue.updated_at ? `updated ${issue.updated_at}` : "",
+		].filter(Boolean);
+		this.metaEl?.setText(bits.join("  ·  "));
+		this.metaEl?.toggle(bits.length > 0);
 	}
 
 	/**
@@ -392,6 +417,7 @@ export class BeadEditorView extends ItemView {
 		this.textFields = [];
 		this.relations?.dispose();
 		this.relations = null;
+		this.metaEl = null;
 	}
 
 	private textField(

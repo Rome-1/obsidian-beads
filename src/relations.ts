@@ -1,8 +1,18 @@
-import { App, Component } from "obsidian";
+import { App, Component, Notice, setIcon } from "obsidian";
 import type { BeadIssue } from "./types";
 import { renderPriorityDot } from "./row";
 import { renderUntrustedMarkdown } from "./untrusted";
-import { bdComments, bdDepList, BdOptions } from "./bd";
+import { BeadSuggest } from "./bead-suggest";
+import {
+	bdCommentAdd,
+	bdComments,
+	bdDepAdd,
+	bdDepList,
+	bdDepRemove,
+	bdErrorText,
+	bdListOpen,
+	BdOptions,
+} from "./bd";
 
 export interface RelationsContext {
 	app: App;
@@ -13,28 +23,49 @@ export interface RelationsContext {
 	openBead(id: string): void;
 	/** Read on each render: the "Render bead text with Obsidian's renderer" setting. */
 	obsidianRenderer(): boolean;
+	/** After a successful write: let the panes and embeds re-read. */
+	afterWrite(): void;
+	/** The unsent comment, kept by the editor so a re-render doesn't drop it. */
+	draft: { get(): string; set(text: string): void };
 }
 
 /**
- * An existing bead's dependencies ("Blocked by" / "Blocks") and comment
- * thread, below the editor's fields. Each section re-reads from bd in place
- * on `refresh()`, without touching the rest of the editor.
+ * An existing bead's dependencies and comment thread, below the editor's
+ * fields. "Blocked by" rows can be removed and a blocker added; "Blocks" is
+ * read-only, since each of those edges belongs to the other bead, one click
+ * away. Comments can be added. Each write re-reads its own section in place,
+ * without touching the rest of the editor.
  */
 export class BeadRelations {
-	private readonly depsEl: HTMLElement;
-	private readonly commentsEl: HTMLElement;
+	private readonly blockedByList: HTMLElement;
+	private readonly blocksEl: HTMLElement;
+	private readonly commentsHead: HTMLElement;
+	private readonly commentsList: HTMLElement;
 	/** Owns the comment markdown renders; replaced on every comments refresh. */
 	private md: Component | null = null;
 	private depsSeq = 0;
 	private commentsSeq = 0;
+	/** Ids that may not be added as blockers: this bead and its current blockers. */
+	private blockerIds = new Set<string>();
+	private candidates: BeadIssue[] = [];
+	private candidatesLoad: Promise<void> | null = null;
 
 	constructor(
 		parent: HTMLElement,
 		private readonly owner: Component,
 		private readonly ctx: RelationsContext,
 	) {
-		this.depsEl = parent.createDiv({ cls: "beads-editor-deps" });
-		this.commentsEl = parent.createDiv({ cls: "beads-editor-comments" });
+		this.blockerIds.add(ctx.id);
+		const deps = parent.createDiv({ cls: "beads-editor-deps" });
+		deps.createEl("h4", { cls: "beads-editor-section", text: "Blocked by" });
+		this.blockedByList = deps.createDiv({ cls: "beads-dep-list" });
+		this.renderBlockerInput(deps);
+		this.blocksEl = deps.createDiv();
+
+		const comments = parent.createDiv({ cls: "beads-editor-comments" });
+		this.commentsHead = comments.createEl("h4", { cls: "beads-editor-section", text: "Comments" });
+		this.commentsList = comments.createDiv();
+		this.renderComposer(comments);
 	}
 
 	refresh(): Promise<void> {
@@ -53,44 +84,127 @@ export class BeadRelations {
 		this.md = null;
 	}
 
+	/** Run one bd write; on failure show bd's message and leave the UI as it was. */
+	private async write(what: string, fn: (opts: BdOptions) => Promise<void>): Promise<boolean> {
+		const opts = this.ctx.opts();
+		if (!opts) {
+			new Notice("Beads: this bead's project has no usable path.");
+			return false;
+		}
+		try {
+			await fn(opts);
+		} catch (e) {
+			new Notice(`Beads: couldn't ${what}: ${bdErrorText(e)}`, 8000);
+			return false;
+		}
+		this.ctx.afterWrite();
+		return true;
+	}
+
 	// --- dependencies ------------------------------------------------------
 
 	async refreshDeps(): Promise<void> {
 		const opts = this.ctx.opts();
 		if (!opts) return;
 		const seq = ++this.depsSeq;
-		const el = this.depsEl;
 		try {
 			const [blockedBy, blocks] = await Promise.all([
 				bdDepList(opts, this.ctx.id, "down"), // what this depends on
 				bdDepList(opts, this.ctx.id, "up"), // what depends on this
 			]);
 			if (seq !== this.depsSeq) return;
-			el.empty();
-			this.renderDepSection(el, "Blocked by", blockedBy);
-			this.renderDepSection(el, "Blocks", blocks);
+			this.blockerIds = new Set([this.ctx.id, ...blockedBy.map((d) => d.id)]);
+			this.blockedByList.empty();
+			for (const d of blockedBy) this.renderDep(this.blockedByList, d, true);
+			this.blocksEl.empty();
+			if (blocks.length) {
+				this.blocksEl.createEl("h4", { cls: "beads-editor-section", text: "Blocks" });
+				const list = this.blocksEl.createDiv({ cls: "beads-dep-list" });
+				for (const d of blocks) this.renderDep(list, d, false);
+			}
 		} catch (e) {
 			if (seq !== this.depsSeq) return;
-			el.empty();
-			el.createDiv({
+			this.blockedByList.empty();
+			this.blocksEl.empty();
+			this.blockedByList.createDiv({
 				cls: "beads-editor-cerr",
 				text: `Couldn't load dependencies: ${(e as Error).message}`,
 			});
 		}
 	}
 
-	private renderDepSection(container: HTMLElement, label: string, deps: BeadIssue[]): void {
-		if (deps.length === 0) return;
-		container.createEl("h4", { cls: "beads-editor-section", text: label });
-		const list = container.createDiv({ cls: "beads-dep-list" });
-		for (const d of deps) {
-			const item = list.createDiv({ cls: "beads-dep-item" });
-			if (d.status === "closed") item.addClass("beads-row-closed");
-			renderPriorityDot(item, d.priority ?? 2);
-			item.createSpan({ cls: "beads-dep-id", text: d.id });
-			item.createSpan({ cls: "beads-dep-title", text: d.title });
-			item.onclick = () => this.ctx.openBead(d.id);
+	private renderDep(list: HTMLElement, d: BeadIssue, removable: boolean): void {
+		const item = list.createDiv({ cls: "beads-dep-item" });
+		if (d.status === "closed") item.addClass("beads-row-closed");
+		renderPriorityDot(item, d.priority ?? 2);
+		item.createSpan({ cls: "beads-dep-id", text: d.id });
+		item.createSpan({ cls: "beads-dep-title", text: d.title });
+		item.onclick = () => this.ctx.openBead(d.id);
+		// A parent shows here too, but un-parenting is not "remove a blocker".
+		if (!removable || d.dependency_type === "parent-child") return;
+		const x = item.createEl("button", {
+			cls: "clickable-icon beads-dep-remove",
+			attr: { "aria-label": `Remove blocker ${d.id}` },
+		});
+		setIcon(x, "x");
+		x.onclick = (e) => {
+			e.stopPropagation();
+			void this.removeBlocker(d.id, x);
+		};
+	}
+
+	private async removeBlocker(id: string, btn: HTMLButtonElement): Promise<void> {
+		btn.disabled = true;
+		if (await this.write("remove blocker", (o) => bdDepRemove(o, this.ctx.id, id))) {
+			await this.refreshDeps();
+		} else {
+			btn.disabled = false;
 		}
+	}
+
+	private renderBlockerInput(parent: HTMLElement): void {
+		const input = parent.createEl("input", {
+			cls: "beads-dep-add",
+			type: "text",
+			attr: { placeholder: "+ blocker (search beads)", "aria-label": "Add blocker" },
+		});
+		const suggest = new BeadSuggest(this.ctx.app, input, {
+			beads: () => this.candidates,
+			exclude: () => this.blockerIds,
+			pick: (id) => void this.addBlocker(id, input),
+		});
+		input.addEventListener("focus", () => {
+			this.candidatesLoad ??= this.loadCandidates().then(() => {
+				if (input.isActiveElement()) suggest.rerun();
+			});
+		});
+	}
+
+	private async loadCandidates(): Promise<void> {
+		const opts = this.ctx.opts();
+		if (!opts) return;
+		try {
+			this.candidates = await bdListOpen(opts);
+		} catch (e) {
+			// Still usable by typing an id; try the list again on the next focus.
+			this.candidatesLoad = null;
+			new Notice(`Beads: couldn't list beads: ${bdErrorText(e)}`);
+		}
+	}
+
+	private async addBlocker(id: string, input: HTMLInputElement): Promise<void> {
+		if (id === this.ctx.id) {
+			new Notice("Beads: a bead can't block itself.");
+			return;
+		}
+		input.disabled = true;
+		const ok = await this.write("add blocker", (o) => bdDepAdd(o, this.ctx.id, id));
+		input.disabled = false;
+		if (!ok) {
+			input.value = id;
+			return;
+		}
+		await this.refreshDeps();
 	}
 
 	// --- comments (markdown) -------------------------------------------------
@@ -99,7 +213,7 @@ export class BeadRelations {
 		const opts = this.ctx.opts();
 		if (!opts) return;
 		const seq = ++this.commentsSeq;
-		const el = this.commentsEl;
+		const el = this.commentsList;
 		let comments;
 		try {
 			comments = await bdComments(opts, this.ctx.id);
@@ -116,12 +230,8 @@ export class BeadRelations {
 		if (seq !== this.commentsSeq) return;
 		this.dropMarkdown();
 		el.empty();
-		if (comments.length === 0) return;
+		this.commentsHead.setText(comments.length ? `Comments (${comments.length})` : "Comments");
 		const md = (this.md = this.owner.addChild(new Component()));
-		el.createEl("h4", {
-			cls: "beads-editor-section",
-			text: `Comments (${comments.length})`,
-		});
 		for (const c of comments) {
 			const card = el.createDiv({ cls: "beads-comment" });
 			const head = card.createDiv({ cls: "beads-comment-head" });
@@ -134,5 +244,43 @@ export class BeadRelations {
 			});
 			if (seq !== this.commentsSeq) return;
 		}
+	}
+
+	private renderComposer(parent: HTMLElement): void {
+		const wrap = parent.createDiv({ cls: "beads-comment-new" });
+		const area = wrap.createEl("textarea", {
+			cls: "beads-comment-input",
+			attr: { placeholder: "Add a comment (markdown)", "aria-label": "New comment", rows: "3" },
+		});
+		area.value = this.ctx.draft.get();
+		const btn = wrap.createEl("button", { text: "Comment" });
+		const sync = () => (btn.disabled = !area.value.trim());
+		sync();
+		area.addEventListener("input", () => {
+			this.ctx.draft.set(area.value);
+			sync();
+		});
+		const send = async () => {
+			// Leading blank lines and trailing whitespace only; leading spaces can be markdown.
+			const text = area.value.replace(/^(\s*\n)+/, "").trimEnd();
+			if (!text || btn.disabled) return;
+			btn.disabled = true;
+			area.disabled = true;
+			const ok = await this.write("add comment", (o) => bdCommentAdd(o, this.ctx.id, text));
+			area.disabled = false;
+			if (ok) {
+				area.value = "";
+				this.ctx.draft.set("");
+				await this.refreshComments();
+			}
+			sync();
+		};
+		btn.onclick = () => void send();
+		area.addEventListener("keydown", (e) => {
+			if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+				e.preventDefault();
+				void send();
+			}
+		});
 	}
 }
