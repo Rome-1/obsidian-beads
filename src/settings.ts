@@ -25,6 +25,8 @@ export interface BeadsSettings {
 	journalOfferDismissed: boolean;
 	/** Render bead text through Obsidian's note renderer, so other plugins run on it. */
 	renderWithObsidian: boolean;
+	/** Bead IDs in notes render as links to the bead. */
+	beadLinks: boolean;
 }
 
 export const DEFAULT_SETTINGS: BeadsSettings = {
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: BeadsSettings = {
 	hiddenAssignees: [],
 	journalOfferDismissed: false,
 	renderWithObsidian: false,
+	beadLinks: true,
 };
 
 const BD_PATH_DESC =
@@ -46,6 +49,8 @@ const HIDDEN_DESC =
 	"Assignees bd knows about that the pane's assignee box shouldn't suggest — one per line. Use * as a wildcard (e.g. harness-*). The × on a suggestion adds its name here. Typing a hidden name still filters for it.";
 const RENDERER_DESC =
 	"Lets other installed plugins, such as Dataview, run on bead descriptions and comments, and lets bead text embed notes from this vault. Anyone who can write to the beads database, including by sync, can then run code in Obsidian. Turn it on only if you trust everyone who writes to it.";
+const LINKS_DESC =
+	"Bead IDs in your notes (like demo-a1b) open the bead when clicked and show its title and status on hover, in reading view and Live Preview. IDs of every project link, each to its own project.";
 const PROJECTS_DESC = "Enter the project folder or its .beads/ folder. Check bd version runs bd --version from the entered folder.";
 
 export class BeadsSettingTab extends PluginSettingTab {
@@ -77,6 +82,7 @@ export class BeadsSettingTab extends PluginSettingTab {
 				control: { type: "number", key: "refreshIntervalSec", placeholder: "30", min: 0 },
 			},
 			{ name: "Live updates", aliases: ["journal"], render: (setting) => this.renderLive(setting) },
+			{ name: "Link bead IDs in notes", desc: LINKS_DESC, control: { type: "toggle", key: "beadLinks" } },
 			{
 				name: "Hide assignees matching",
 				desc: HIDDEN_DESC,
@@ -119,6 +125,7 @@ export class BeadsSettingTab extends PluginSettingTab {
 		}
 		if (key === "hiddenAssignees") s.hiddenAssignees = parsePatterns(String(value));
 		if (key === "renderWithObsidian") s.renderWithObsidian = value === true;
+		if (key === "beadLinks") s.beadLinks = value === true;
 		await this.plugin.saveSettings();
 		if (key === "refreshIntervalSec") this.plugin.restartFeed();
 	}
@@ -158,6 +165,15 @@ export class BeadsSettingTab extends PluginSettingTab {
 			);
 
 		this.renderLive(new Setting(containerEl).setName("Live updates"));
+
+		new Setting(containerEl)
+			.setName("Link bead IDs in notes")
+			.setDesc(LINKS_DESC)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.beadLinks)
+					.onChange((value) => this.setControlValue("beadLinks", value)),
+			);
 
 		new Setting(containerEl)
 			.setName("Hide assignees matching")
