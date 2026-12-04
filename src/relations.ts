@@ -28,8 +28,11 @@ export interface RelationsContext {
 	openBead(id: string): void;
 	/** Read on each render: the "Render bead text with Obsidian's renderer" setting. */
 	obsidianRenderer(): boolean;
-	/** After a successful write: let the panes and embeds re-read. */
-	afterWrite(): void;
+	/**
+	 * After a successful write: let the panes, embeds and any open editor for
+	 * `others` (the far end of an edge) re-read.
+	 */
+	afterWrite(others: string[]): void;
 	/** The unsent comment, kept by the editor so a re-render doesn't drop it. */
 	draft: {
 		get(): string;
@@ -99,7 +102,11 @@ export class BeadRelations {
 	}
 
 	/** Run one bd write; on failure show bd's message and leave the UI as it was. */
-	private async write(what: string, fn: (opts: BdOptions) => Promise<void>): Promise<boolean> {
+	private async write(
+		what: string,
+		others: string[],
+		fn: (opts: BdOptions) => Promise<void>,
+	): Promise<boolean> {
 		const opts = this.ctx.writeOpts();
 		if (!opts) return false;
 		try {
@@ -108,7 +115,7 @@ export class BeadRelations {
 			new Notice(`Beads: couldn't ${what}: ${bdErrorText(e)}`, 8000);
 			return false;
 		}
-		this.ctx.afterWrite();
+		this.ctx.afterWrite(others);
 		return true;
 	}
 
@@ -168,7 +175,7 @@ export class BeadRelations {
 
 	private async removeBlocker(id: string, btn: HTMLButtonElement): Promise<void> {
 		btn.disabled = true;
-		if (await this.write("remove blocker", (o) => bdDepRemove(o, this.ctx.id, id))) {
+		if (await this.write("remove blocker", [id], (o) => bdDepRemove(o, this.ctx.id, id))) {
 			await this.refreshDeps();
 		} else {
 			btn.disabled = false;
@@ -186,8 +193,10 @@ export class BeadRelations {
 			exclude: () => this.blockerIds,
 			pick: (id) => void this.addBlocker(id, input),
 		});
+		// Re-list on every focus, so beads created since show up.
 		input.addEventListener("focus", () => {
 			this.candidatesLoad ??= this.loadCandidates().then(() => {
+				this.candidatesLoad = null;
 				if (input.isActiveElement()) suggest.rerun();
 			});
 		});
@@ -198,8 +207,7 @@ export class BeadRelations {
 		try {
 			this.candidates = await bdListOpen(opts);
 		} catch (e) {
-			// Still usable by typing an id; try the list again on the next focus.
-			this.candidatesLoad = null;
+			// Still usable by typing an id.
 			new Notice(`Beads: couldn't list beads: ${bdErrorText(e)}`);
 		}
 	}
@@ -210,7 +218,7 @@ export class BeadRelations {
 			return;
 		}
 		input.disabled = true;
-		const ok = await this.write("add blocker", async (o) => {
+		const ok = await this.write("add blocker", [id], async (o) => {
 			// bd stores an edge to any id, even one with no bead (it reads as an
 			// external ref), and `dep list` never shows it, so it couldn't be removed here.
 			if (!(await bdIssuesById(o, [id])).some((b) => b.id === id)) {
@@ -285,7 +293,7 @@ export class BeadRelations {
 			btn.disabled = true;
 			area.disabled = true;
 			const rev = this.ctx.draft.rev();
-			const ok = await this.write("add comment", (o) => bdCommentAdd(o, this.ctx.id, text));
+			const ok = await this.write("add comment", [], (o) => bdCommentAdd(o, this.ctx.id, text));
 			// The tab re-rendered (Revert, a reload) while this was in flight: the
 			// draft and the DOM now belong to a newer composer.
 			if (this.disposed || this.ctx.draft.rev() !== rev) return;

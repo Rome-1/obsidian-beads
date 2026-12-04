@@ -176,6 +176,16 @@ export class BeadEditorView extends ItemView {
 		void this.reload(true);
 	}
 
+	/**
+	 * Another editor wrote to `ids` in `project` (the far end of an edge it
+	 * added or removed). The journal names only the edge's own bead, and with
+	 * the journal off nothing tells this tab, so re-read if it is one of them.
+	 */
+	onOwnWrite(project: string, ids: Set<string>): void {
+		if (!this.id || !this.issue || this.project !== project || !ids.has(this.id)) return;
+		void this.reload(true);
+	}
+
 	private markStale(): void {
 		this.contentEl.querySelector(".beads-editor-stale")?.remove();
 		const note = createDiv({
@@ -431,7 +441,10 @@ export class BeadEditorView extends ItemView {
 				writeOpts: () => this.writeOpts(),
 				openBead: (id) => void this.plugin.openBead(id, this.project ?? undefined),
 				obsidianRenderer: () => this.plugin.settings.renderWithObsidian,
-				afterWrite: () => this.plugin.refreshViews(),
+				afterWrite: (others) => {
+					this.plugin.refreshViews();
+					if (this.project !== null) this.plugin.beadsWritten(this.project, others);
+				},
 				draft: {
 					get: () => this.commentDraft,
 					set: (text) => this.setCommentDraft(text),
