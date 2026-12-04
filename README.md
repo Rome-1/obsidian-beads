@@ -155,7 +155,8 @@ issue prefix it carries. If two projects share a prefix, the active one wins. Th
 reads each project's prefix once, then asks `bd` about the IDs on screen in a few
 batched calls, so a note with hundreds of IDs costs a handful of `bd` runs. Links follow
 [live updates](#live-updates) for the active project; other projects' links catch up
-whenever the active project changes or you switch projects. Turn links off in **Settings → Beads → Link bead IDs in notes**.
+whenever the active project changes or you switch projects, and the pane's refresh
+icon re-checks them all. Turn links off in **Settings → Beads → Link bead IDs in notes**.
 
 ## Live updates
 

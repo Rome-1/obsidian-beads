@@ -1,11 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BeadIndex, beadIdMatcher, findBeadIds, findBeadIdsInMarkdown, type BeadIndexHost } from "../src/beadid.ts";
+import {
+	BeadIndex,
+	RETRY_MS,
+	beadIdMatcher,
+	findBeadIds,
+	isSkipNode,
+	outside,
+	type BeadIndexHost,
+} from "../src/beadid.ts";
 import type { BeadIssue } from "../src/types.ts";
 
 const ids = (text: string, prefixes = ["demo"]) => findBeadIds(text, beadIdMatcher(prefixes)).map((m) => m.id);
-const mdIds = (md: string, prefixes = ["demo"]) =>
-	findBeadIdsInMarkdown(md, beadIdMatcher(prefixes)).map((m) => md.slice(m.from, m.to));
 
 test("findBeadIds: IDs and child IDs of a configured prefix, with sentence punctuation", () => {
 	assert.deepEqual(ids("See demo-a1b, then demo-a1b.1.2. Done (demo-zz)."), ["demo-a1b", "demo-a1b.1.2", "demo-zz"]);
@@ -21,50 +27,77 @@ test("findBeadIds: a hyphenated prefix owns its IDs over a shorter one", () => {
 	assert.deepEqual(ms.map((m) => [m.id, m.prefix]), [["my-app-x1", "my-app"], ["my-x2", "my"]]);
 });
 
-test("findBeadIdsInMarkdown: skips frontmatter, fences, inline code, links and URLs", () => {
-	const md = [
-		"---",
-		"related: demo-f1",
-		"---",
-		"Body demo-b1 and `demo-c1` and ``a ` demo-c2``.",
-		"```js",
-		"demo-c3",
-		"~~~",
-		"```",
-		"[[demo-w1]] [text demo-l1](https://x/demo-l2) <https://x/demo-a1> https://x.org/demo-u1 demo-b2",
-		"~~~~",
-		"demo-c4 in an unclosed fence",
-	].join("\n");
-	assert.deepEqual(mdIds(md), ["demo-b1", "demo-b2"]);
+test("isSkipNode: Obsidian's Live Preview nodes for code, links, math, comments and frontmatter", () => {
+	// Node names as Obsidian 1.15.1's Live Preview syntax tree reports them.
+	const skipped = [
+		"hmd-frontmatter",
+		"inline-code",
+		"hmd-indented-code_inline-code",
+		"hmd-codeblock",
+		"HyperMD-codeblock_HyperMD-codeblock-bg_HyperMD-list-line_HyperMD-list-line-nobullet",
+		"hmd-internal-link",
+		"link",
+		"string_url",
+		"url",
+		"link_url",
+		"math_variable-2",
+		"HyperMD-math",
+		"comment",
+		"hashtag_hashtag-end_meta_tag-demo-t1",
+		"hmd-barelink_hmd-barelink_hmd-footnote_hmd-footnote_link",
+	];
+	const kept = [
+		"Document",
+		"quote_quote-1",
+		"quote_quote-1_strong",
+		"list-1",
+		"HyperMD-list-line_HyperMD-list-line-1_HyperMD-task-line",
+		"HyperMD-quote_HyperMD-quote-1",
+		"HyperMD-table-2_HyperMD-table-row_HyperMD-table-row-2",
+		"header_header-1",
+	];
+	assert.deepEqual(skipped.filter((n) => !isSkipNode(n)), []);
+	assert.deepEqual(kept.filter((n) => isSkipNode(n)), []);
 });
 
-test("findBeadIdsInMarkdown: a lone --- is not frontmatter, and a mismatched backtick run is not code", () => {
-	assert.deepEqual(mdIds("---\ndemo-b1"), ["demo-b1"]);
-	assert.deepEqual(mdIds("x `` demo-b1 ` y"), ["demo-b1"]);
+test("outside: drops matches that overlap a skipped range, keeps those that only touch one", () => {
+	const ms = findBeadIds("demo-a1 `demo-b1` demo-c1", beadIdMatcher(["demo"]));
+	assert.deepEqual(outside(ms, [[8, 17]]).map((m) => m.id), ["demo-a1", "demo-c1"]);
+	assert.deepEqual(outside(ms, [[0, 3], [20, 22]]).map((m) => m.id), ["demo-b1"]);
+	assert.deepEqual(outside(ms, [[7, 8]]).map((m) => m.id), ["demo-a1", "demo-b1", "demo-c1"]);
 });
 
+// --- BeadIndex --------------------------------------------------------------
+
+const issue = (id: string, title: string, status = "open") => ({ id, title, status }) as BeadIssue;
 
 /** A host over an in-memory bead set that counts bd calls; timers run on flush(). */
 function fakeHost(existing: string[]) {
 	const calls: string[][] = [];
 	const timers: Array<() => void> = [];
+	let now = 0;
 	const host: BeadIndexHost = {
 		projects: () => ["p"],
 		activeProject: () => "p",
 		readPrefix: () => Promise.resolve("demo"),
 		readIssues: (_p, ids) => {
 			calls.push(ids);
-			return Promise.resolve(
-				ids.filter((id) => existing.includes(id)).map((id) => ({ id, title: `T ${id}`, status: "open" }) as BeadIssue),
-			);
+			return Promise.resolve(ids.filter((id) => existing.includes(id)).map((id) => issue(id, `T ${id}`)));
 		},
-		delay: (fn) => void timers.push(fn),
+		delay: (fn) => {
+			timers.push(fn);
+			return () => timers.splice(timers.indexOf(fn), 1);
+		},
+		now: () => now,
+		prefixesChanged: () => {},
 	};
 	const flush = async () => {
-		while (timers.length) timers.shift()!();
-		for (let i = 0; i < 20; i++) await Promise.resolve();
+		for (let round = 0; round < 3; round++) {
+			while (timers.length) timers.shift()!();
+			for (let i = 0; i < 20; i++) await Promise.resolve();
+		}
 	};
-	return { host, calls, flush };
+	return { host, calls, flush, advance: (ms: number) => (now += ms), pendingTimers: () => timers.length };
 }
 
 test("BeadIndex: 500 IDs from many renders cost one batch of chunked bd calls, then none", async () => {
@@ -90,8 +123,8 @@ test("BeadIndex: journal records patch known beads without bd; invalidate forget
 	await flush();
 	const before = changes;
 	index.applyRecords("p", [
-		{ seq: 1, op: "update", issue_id: "demo-a", issue: { id: "demo-a", title: "New", status: "closed" } as BeadIssue },
-		{ seq: 2, op: "create", issue_id: "demo-b", issue: { id: "demo-b", title: "Born", status: "open" } as BeadIssue },
+		{ seq: 1, op: "update", issue_id: "demo-a", issue: issue("demo-a", "New", "closed") },
+		{ seq: 2, op: "create", issue_id: "demo-b", issue: issue("demo-b", "Born") },
 	]);
 	assert.deepEqual(index.get("p", "demo-a"), { title: "New", status: "closed" });
 	assert.deepEqual(index.get("p", "demo-b"), { title: "Born", status: "open" });
@@ -104,32 +137,117 @@ test("BeadIndex: journal records patch known beads without bd; invalidate forget
 test("BeadIndex: a shared prefix opens in the active project", async () => {
 	const { host } = fakeHost([]);
 	let active = "b";
-	const index = new BeadIndex({ ...host, projects: () => ["a", "b", "c"], activeProject: () => active });
+	const index = new BeadIndex({
+		...host,
+		projects: () => ["a", "b", "c"],
+		activeProject: () => active,
+		readPrefix: () => Promise.resolve("my-app"),
+	});
 	await index.loadPrefixes();
-	assert.equal(index.projectFor("demo"), "b");
+	assert.equal(index.projectOf("my-app-x1.2"), "b");
 	active = "c";
 	await index.loadPrefixes(false);
-	assert.equal(index.projectFor("demo"), "c");
+	assert.equal(index.projectOf("my-app-x1.2"), "c");
 });
 
-test("BeadIndex: IDs in flight when beads change are read again", async () => {
-	const { host, calls, flush } = fakeHost(["demo-a"]);
+test("BeadIndex: a read that started before beads changed is never published, and is read again", async () => {
+	const { host, calls, flush } = fakeHost([]);
 	let release!: () => void;
 	const gate = new Promise<void>((r) => (release = r));
 	const index = new BeadIndex({
 		...host,
-		readIssues: async (p, ids) => {
-			if (calls.length === 0) await gate;
-			return host.readIssues(p, ids);
+		readIssues: async (_p, ids) => {
+			calls.push(ids);
+			if (calls.length === 1) {
+				await gate;
+				return [issue("demo-a", "Stale")];
+			}
+			return [issue("demo-a", "Fresh")];
 		},
 	});
+	const seen: Array<string | null | undefined> = [];
 	// A listener re-asks for what it shows, as the renderers do.
-	index.onChange(() => index.want("p", ["demo-a"]));
+	index.onChange(() => {
+		const got = index.get("p", "demo-a");
+		seen.push(got === undefined ? undefined : (got?.title ?? null));
+		index.want("p", ["demo-a"]);
+	});
 	index.want("p", ["demo-a"]);
 	await flush();
 	index.invalidate("p");
 	release();
 	await flush();
+	assert.equal(calls.length, 2);
+	assert.ok(!seen.includes("Stale"), `published ${JSON.stringify(seen)}`);
+	assert.deepEqual(index.get("p", "demo-a"), { title: "Fresh", status: "open" });
+});
+
+test("BeadIndex: a delete record during a read wins over the older read", async () => {
+	const { host, calls, flush } = fakeHost([]);
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	const index = new BeadIndex({
+		...host,
+		readIssues: async (_p, ids) => {
+			calls.push(ids);
+			await gate;
+			return [issue("demo-a", "Before delete")];
+		},
+	});
+	index.want("p", ["demo-a"]);
+	await flush();
+	index.applyRecords("p", [{ seq: 1, op: "delete", issue_id: "demo-a", issue: null }]);
+	release();
+	await flush();
+	assert.equal(index.get("p", "demo-a"), null);
+	assert.equal(calls.length, 1);
+});
+
+test("BeadIndex: a failed read caches nothing and is retried after a pause, not at once", async () => {
+	const { host, calls, flush, advance } = fakeHost(["demo-a"]);
+	let fail = true;
+	const index = new BeadIndex({
+		...host,
+		readIssues: (p, ids, signal) => {
+			if (!fail) return host.readIssues(p, ids, signal);
+			calls.push(ids);
+			return Promise.reject(new Error("bd timed out"));
+		},
+	});
+	index.want("p", ["demo-a"]);
+	await flush();
+	assert.equal(index.get("p", "demo-a"), undefined);
+	index.want("p", ["demo-a"]);
+	await flush();
+	assert.equal(calls.length, 1, "no retry inside the pause");
+	fail = false;
+	advance(RETRY_MS);
+	index.want("p", ["demo-a"]);
 	await flush();
 	assert.deepEqual(index.get("p", "demo-a"), { title: "T demo-a", status: "open" });
+});
+
+test("BeadIndex: dispose cancels the pending batch and aborts the read in flight", async () => {
+	const { host, calls, flush, pendingTimers } = fakeHost(["demo-a"]);
+	let signal: AbortSignal | undefined;
+	const hanging: BeadIndexHost = {
+		...host,
+		readIssues: (_p, ids, s) => {
+			calls.push(ids);
+			signal = s;
+			return new Promise<BeadIssue[]>(() => {});
+		},
+	};
+	const reading = new BeadIndex(hanging);
+	reading.want("p", ["demo-a"]);
+	await flush();
+	reading.dispose();
+	assert.equal(signal?.aborted, true);
+
+	const queued = new BeadIndex(hanging);
+	queued.want("p", ["demo-b"]);
+	queued.dispose();
+	assert.equal(pendingTimers(), 0);
+	await flush();
+	assert.equal(calls.length, 1);
 });

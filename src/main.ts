@@ -17,7 +17,7 @@ import {
 import { BdOptions, BdError, bdIssuePrefix, bdIssuesById, bdReadyCount, invalidateReadCache } from "./bd";
 import { registerBeadsCodeBlock } from "./codeblock";
 import { BeadIndex } from "./beadid";
-import { registerBeadLinks } from "./beadlinks";
+import { BeadLinks } from "./beadlinks";
 import { BeadsFeed, FeedStatus } from "./feed";
 import { JournalRecord, affectsCounts } from "./journal";
 import { parsePatterns, parseSavedAssignees } from "./filter";
@@ -56,8 +56,13 @@ export default class BeadsPlugin extends Plugin {
 		projects: () => this.settings.projects.map((p) => p.name),
 		activeProject: () => this.settings.activeProject,
 		readPrefix: (name) => bdIssuePrefix(this.requireBdOptions(name)),
-		readIssues: (name, ids) => bdIssuesById(this.requireBdOptions(name), ids),
-		delay: (fn, ms) => void window.setTimeout(fn, ms),
+		readIssues: (name, ids, signal) => bdIssuesById({ ...this.requireBdOptions(name), signal }, ids),
+		delay: (fn, ms) => {
+			const t = window.setTimeout(fn, ms);
+			return () => window.clearTimeout(t);
+		},
+		now: () => Date.now(),
+		prefixesChanged: () => this.rerenderNotes(),
 	});
 	private linksOn = true;
 	/** The bd path and projects the bead index's prefixes were read with. */
@@ -124,7 +129,7 @@ export default class BeadsPlugin extends Plugin {
 		this.addCommand({
 			id: "refresh",
 			name: "Refresh pane",
-			callback: () => this.refreshViews(),
+			callback: () => this.refreshAll(),
 		});
 
 		this.addSettingTab(new BeadsSettingTab(this.app, this));
@@ -133,7 +138,7 @@ export default class BeadsPlugin extends Plugin {
 		this.linksOn = this.settings.beadLinks;
 		this.linkSourceLoaded = this.linkSource();
 		void this.beadIndex.loadPrefixes();
-		registerBeadLinks(this);
+		this.addChild(new BeadLinks(this));
 
 		this.statusBarEl = this.addStatusBarItem();
 		this.statusBarEl.addClass("beads-statusbar");
@@ -156,6 +161,7 @@ export default class BeadsPlugin extends Plugin {
 
 	onunload(): void {
 		this.feed.stop();
+		this.beadIndex.dispose();
 		for (const t of [this.countsTimer, this.restartTimer, this.embedTimer, this.prefixTimer]) {
 			if (t !== null) window.clearTimeout(t);
 		}
@@ -363,7 +369,13 @@ export default class BeadsPlugin extends Plugin {
 			.filter((v): v is BeadLineageView => v instanceof BeadLineageView);
 	}
 
-	/** Re-read every open Beads pane and the counts (manual refresh, own writes). */
+	/** Manual refresh: re-read the panes and counts, and re-check bead links in notes. */
+	refreshAll(): void {
+		this.refreshViews();
+		this.beadIndex.invalidate();
+	}
+
+	/** Re-read every open Beads pane and the counts (own writes; refreshAll for a manual refresh). */
 	refreshViews(): void {
 		invalidateReadCache();
 		// Each pane re-reads its own counts.
