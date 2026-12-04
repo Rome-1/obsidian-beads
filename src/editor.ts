@@ -49,6 +49,9 @@ export class BeadEditorView extends ItemView {
 	/** The project this tab was opened in; it stays there when the active one changes. */
 	private project: string | null = null;
 	private loadSeq = 0;
+	/** Explicit loads and saves in flight; quiet reloads wait for them. */
+	private explicitLoads = 0;
+	private quietPending = false;
 
 	private model: EditModel = blankModel();
 	private orig: EditModel = blankModel();
@@ -192,8 +195,33 @@ export class BeadEditorView extends ItemView {
 	 * comments, dependencies or timestamps moved, refresh those in place and
 	 * keep the form; otherwise re-render, or with unsaved edits say the bead
 	 * changed instead of discarding them.
+	 *
+	 * A quiet reload waits for any explicit one (or a save) in flight, then
+	 * runs once: otherwise a journal record for our own save could supersede
+	 * the save's reload, leaving "Saving…" up and the form marked stale.
 	 */
-	private async reload(quiet = false): Promise<void> {
+	private reload(quiet = false): Promise<void> {
+		if (!quiet) return this.explicitly(() => this.readBead(false));
+		if (this.explicitLoads > 0) {
+			this.quietPending = true;
+			return Promise.resolve();
+		}
+		return this.readBead(true);
+	}
+
+	private async explicitly(fn: () => Promise<void>): Promise<void> {
+		this.explicitLoads++;
+		try {
+			await fn();
+		} finally {
+			if (--this.explicitLoads === 0 && this.quietPending) {
+				this.quietPending = false;
+				void this.readBead(true);
+			}
+		}
+	}
+
+	private async readBead(quiet: boolean): Promise<void> {
 		if (this.creating && !this.id) {
 			this.issue = null;
 			this.render(); // blank create form
@@ -573,10 +601,12 @@ export class BeadEditorView extends ItemView {
 			saveBtn.setText("Saving…");
 		}
 		try {
-			await bdUpdate(target, issue.id, f);
-			new Notice(`Beads: updated ${issue.id}`);
-			this.plugin.refreshViews();
-			await this.reload(); // reflect canonical stored values (updated_at, etc.)
+			await this.explicitly(async () => {
+				await bdUpdate(target, issue.id, f);
+				new Notice(`Beads: updated ${issue.id}`);
+				this.plugin.refreshViews();
+				await this.readBead(false); // reflect canonical stored values (updated_at, etc.)
+			});
 		} catch (e) {
 			new Notice(
 				`Beads: ${e instanceof BdError ? e.message : `Update failed: ${String(e)}`}`,
