@@ -303,11 +303,13 @@ export class BeadsFeed {
 			process.platform === "win32"
 				? spawn(opts.bdPath, args, {
 						cwd: opts.cwd,
+						env: opts.env,
 						windowsHide: true,
 						stdio: ["ignore", "pipe", "pipe"],
 					})
 				: spawn("/bin/sh", ["-c", FOLLOW_WATCHDOG, "sh", opts.bdPath, ...args], {
 						cwd: opts.cwd,
+						env: opts.env,
 						stdio: ["pipe", "pipe", "pipe"],
 					});
 		this.child = child;

@@ -39,6 +39,7 @@ declare module "child_process" {
 
 	interface SpawnOptions {
 		cwd?: string;
+		env?: NodeJS.ProcessEnv;
 		windowsHide?: boolean;
 		stdio?: Array<"pipe" | "ignore" | "inherit">;
 	}

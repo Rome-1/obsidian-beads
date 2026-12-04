@@ -109,3 +109,21 @@ else { ${truncated(3)} }`);
 		feed.stop();
 	}
 });
+
+test("the follower runs with the project's environment, like every other bd call", async () => {
+	const { BeadsFeed } = await loadFeed();
+	const p = fakeProject(`
+if (follow) {
+	if (process.env.OBP_FEED_TEST !== "project") process.exit(1);
+	process.stdout.write(${record(1, "e-1")});
+	${stayAlive}
+} else { ${truncated(0)} }`);
+	const h = harness({ ...p, env: { ...env, OBP_FEED_TEST: "project" } });
+	const feed: Feed = new BeadsFeed(h.host);
+	try {
+		await feed.start();
+		await h.arrival("e-1", 5_000);
+	} finally {
+		feed.stop();
+	}
+});
