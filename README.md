@@ -44,6 +44,10 @@ who tracks work in `bd` and lives in Obsidian.
   wide fan-outs fold into "+N more".
 - ⚡ **New bead** — *Beads: New bead* (or the `+` in the pane) opens the same editor,
   blank (`bd create`).
+- ✂️ **Bead from selection** — select text in a note and run *Beads: Create bead from
+  selection* (or use the editor right-click menu). The first line becomes the title, the
+  full selection the description, ending with a link back to the note. The selection is
+  replaced by the new bead's id; if bd fails, the note is left alone.
 - 📄 **Live `beads` code blocks** — embed a query in any note (Dataview-style) and get
   the same clickable rows inline. See [Embedding queries](#embedding-queries-in-notes).
 - 🔢 **Status-bar count** — an ambient `● N ready` even when the pane is closed.

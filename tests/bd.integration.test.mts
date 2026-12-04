@@ -32,6 +32,7 @@ import {
 } from "../src/bd.ts";
 import { buildLineage, DEFAULT_LINEAGE_OPTIONS } from "../src/lineage.ts";
 import { projectRoot } from "../src/projects.ts";
+import { draftFromSelection } from "../src/selection.ts";
 import {
 	EMPTY_FILTER,
 	NO_ASSIGNEE,
@@ -354,4 +355,18 @@ test("bdHeadCommit moves when the workspace commits, so the heartbeat can see sy
 	// readable. A silently empty string would break the heartbeat, so reject it.
 	assert.notEqual(after, "", "an empty commit would make every heartbeat look unchanged");
 	assert.ok(typeof before === "string" && typeof after === "string");
+});
+
+test("a create-from-selection description (multi-line, link, odd characters) round-trips through bdCreate", { skip }, async () => {
+	const draft = draftFromSelection(
+		"--title=evil <b>\n\n- [ ] item `x` $(date) \"q\" 'r'\n  ünï\tcode",
+		"My Vault",
+		"Odd #dir/a&b (1).md",
+	);
+	assert.ok(draft);
+	const id = await bdCreate(opts, { ...draft, type: "task", priority: 2 });
+	const issue = await bdShow(opts, id);
+	assert.equal(issue?.title, "--title=evil <b>");
+	assert.equal(issue?.description, draft.description);
+	assert.match(issue?.description ?? "", /obsidian:\/\/open\?vault=My%20Vault&file=Odd%20%23dir%2Fa%26b%20%281%29\.md$/);
 });

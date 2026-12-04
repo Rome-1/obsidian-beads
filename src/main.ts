@@ -1,4 +1,15 @@
-import { App, FileSystemAdapter, Plugin, SuggestModal, WorkspaceLeaf } from "obsidian";
+import {
+	App,
+	Editor,
+	FileSystemAdapter,
+	MarkdownFileInfo,
+	MarkdownView,
+	Notice,
+	Plugin,
+	SuggestModal,
+	TFile,
+	WorkspaceLeaf,
+} from "obsidian";
 import { existsSync } from "fs";
 import { join } from "path";
 import {
@@ -14,7 +25,8 @@ import {
 	VIEW_TYPE_BEADS_EDITOR,
 	VIEW_TYPE_BEADS_LINEAGE,
 } from "./types";
-import { BdOptions, bdReadyCount, invalidateReadCache } from "./bd";
+import { BdError, BdOptions, bdCreate, bdReadyCount, invalidateReadCache } from "./bd";
+import { draftFromSelection, replaceRange } from "./selection";
 import { registerBeadsCodeBlock } from "./codeblock";
 import { BeadsFeed, FeedStatus } from "./feed";
 import { JournalRecord, affectsCounts } from "./journal";
@@ -84,6 +96,28 @@ export default class BeadsPlugin extends Plugin {
 			name: "New bead",
 			callback: () => void this.newBead(),
 		});
+
+		this.addCommand({
+			id: "create-from-selection",
+			name: "Create bead from selection",
+			editorCheckCallback: (checking, editor, ctx) => {
+				if (!editor.getSelection().trim() || !ctx.file) return false;
+				if (!checking) void this.createFromSelection(editor, ctx);
+				return true;
+			},
+		});
+
+		this.registerEvent(
+			this.app.workspace.on("editor-menu", (menu, editor, ctx) => {
+				if (!editor.getSelection().trim() || !ctx.file) return;
+				menu.addItem((item) =>
+					item
+						.setTitle("Create bead from selection")
+						.setIcon("list-checks")
+						.onClick(() => void this.createFromSelection(editor, ctx)),
+				);
+			}),
+		);
 
 		this.addCommand({
 			id: "show-lineage",
@@ -290,6 +324,73 @@ export default class BeadsPlugin extends Plugin {
 			state: { create: true, project: this.settings.activeProject },
 		});
 		await workspace.revealLeaf(leaf);
+	}
+
+	/**
+	 * Turn the selected text into a bead in the active project and swap the
+	 * selection for the new id. Created at once, not through the editor form:
+	 * the form is a tab that outlives this call, and the point is to stay in
+	 * the note; type and priority are one click away in the bead's own tab.
+	 * The note is only touched after bd succeeds, and only if the selected
+	 * range still holds the same text.
+	 */
+	private async createFromSelection(editor: Editor, ctx: MarkdownView | MarkdownFileInfo): Promise<void> {
+		const file = ctx.file;
+		const selection = editor.getSelection();
+		if (!file || !selection.trim()) return;
+		const opts = this.bdOptions();
+		if (!opts) {
+			new Notice("Beads: set a project path that contains a .beads/ database in Beads settings.");
+			return;
+		}
+		const draft = draftFromSelection(selection, this.app.vault.getName(), file.path);
+		if (!draft) {
+			new Notice("Beads: the selection has no text to use as a title.");
+			return;
+		}
+		const a = editor.posToOffset(editor.getCursor("from"));
+		const b = editor.posToOffset(editor.getCursor("to"));
+		const from = Math.min(a, b);
+		const to = Math.max(a, b);
+		let id: string;
+		try {
+			id = await bdCreate(opts, { ...draft, type: "task", priority: 2 });
+		} catch (e) {
+			new Notice(`Beads: ${e instanceof BdError ? e.message : `Create failed: ${String(e)}`}`, 8000);
+			return;
+		}
+		this.refreshViews();
+		if (await this.replaceSelection(file, from, to, selection, id)) {
+			new Notice(`Beads: created ${id}`);
+		} else {
+			new Notice(`Beads: created ${id}, but the note changed meanwhile, so the selection was left as is.`, 8000);
+		}
+	}
+
+	private async replaceSelection(
+		file: TFile,
+		from: number,
+		to: number,
+		expected: string,
+		id: string,
+	): Promise<boolean> {
+		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+			const view = leaf.view;
+			if (!(view instanceof MarkdownView) || view.file?.path !== file.path) continue;
+			const ed = view.editor;
+			const start = ed.offsetToPos(from);
+			const end = ed.offsetToPos(to);
+			if (ed.getRange(start, end) !== expected) return false;
+			ed.replaceRange(id, start, end);
+			return true;
+		}
+		let done = false;
+		await this.app.vault.process(file, (data) => {
+			const next = replaceRange(data, from, to, expected, id);
+			done = next !== null;
+			return next ?? data;
+		});
+		return done;
 	}
 
 	private panes(): BeadsView[] {
