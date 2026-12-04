@@ -6,7 +6,7 @@ import {
 	MarkdownRenderChild,
 	editorLivePreviewField,
 } from "obsidian";
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { Extension, RangeSetBuilder, StateEffect } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
 import type BeadsPlugin from "./main";
@@ -18,6 +18,8 @@ const ID_ATTR = "data-bead-id";
 const SKIP_SELECTOR =
 	"code, pre, a, .internal-link, .external-link, .tag, .math, .frontmatter, .metadata-container, .beads-embed, .beads-id";
 const HOVER_DELAY_MS = 300;
+/** How long one decoration pass may spend parsing the visible part of a note. */
+const PARSE_BUDGET_MS = 25;
 
 /** Re-decorate: the bead set or the setting changed, not the document. */
 const refreshLinks = StateEffect.define<null>();
@@ -33,7 +35,11 @@ const refreshLinks = StateEffect.define<null>();
 export class BeadLinks extends Component {
 	/** Owner of the one bead popover on screen, so a new hover replaces the last. */
 	private hoverParent: HoverParent = { hoverPopover: null };
+	/** The popover this owns, still waiting out its delay or shown, and its link. */
+	private hover: HoverPopover | null = null;
 	private hoverLink: HTMLElement | null = null;
+	/** Reading-view sections decorated while this is loaded. */
+	private rendered = new Set<MarkdownRenderChild>();
 
 	constructor(private plugin: BeadsPlugin) {
 		super();
@@ -45,9 +51,9 @@ export class BeadLinks extends Component {
 	}
 
 	onunload(): void {
-		this.hoverParent.hoverPopover?.unload();
-		this.hoverParent.hoverPopover = null;
-		this.hoverLink = null;
+		this.closeHover();
+		// Rendered notes outlive the plugin; their listeners and link styling must not.
+		for (const child of [...this.rendered]) child.unload();
 	}
 
 	// --- Reading view -------------------------------------------------------
@@ -112,7 +118,12 @@ export class BeadLinks extends Component {
 				const link = linkAt(evt.target);
 				if (link) this.showHover(link);
 			});
+			this.rendered.add(child);
 			refresh();
+		};
+		child.onunload = () => {
+			this.rendered.delete(child);
+			for (const span of spans) span.removeClass(LINK_CLS);
 		};
 		ctx.addChild(child);
 	}
@@ -160,11 +171,18 @@ export class BeadLinks extends Component {
 						return Decoration.none;
 					}
 					const { doc } = view.state;
-					const tree = syntaxTree(view.state);
+					const visible = view.visibleRanges;
+					if (visible.length === 0) return Decoration.none;
+					// Parse what is on screen if that is quick; past what is parsed, the
+					// tree can't say what is code, so those IDs wait for the next parse.
+					const tree =
+						ensureSyntaxTree(view.state, visible[visible.length - 1].to, PARSE_BUDGET_MS) ??
+						syntaxTree(view.state);
+					const parsedTo = tree.length;
 					const sel = view.state.selection.ranges;
 					const builder = new RangeSetBuilder<Decoration>();
 					const wanted = new Map<string, string[]>();
-					for (const { from, to } of view.visibleRanges) {
+					for (const { from, to } of visible) {
 						const skip: Array<[number, number]> = [];
 						tree.iterate({
 							from,
@@ -186,7 +204,7 @@ export class BeadLinks extends Component {
 							pos = line.to + 1;
 						}
 						for (const m of outside(ids, skip)) {
-							if (m.from < from || m.to > to) continue;
+							if (m.from < from || m.to > to || m.to > parsedTo) continue;
 							// The ID being typed or selected stays plain, as Obsidian shows a link's source.
 							if (sel.some((r) => r.from <= m.to && r.to >= m.from)) continue;
 							const project = index.projectOf(m.id);
@@ -231,16 +249,25 @@ export class BeadLinks extends Component {
 		if (id && project !== undefined) void this.plugin.openBead(id, project);
 	}
 
+	private closeHover(): void {
+		if (this.hover) hidePopover(this.hover);
+		this.hover = null;
+		this.hoverLink = null;
+	}
+
 	/** Title, status and ID in a native hover popover. */
 	private showHover(link: HTMLElement): void {
 		const { plugin } = this;
 		const id = link.getAttribute(ID_ATTR) ?? "";
 		const project = plugin.beadIndex.projectOf(id);
 		const info = project === undefined ? null : plugin.beadIndex.get(project, id);
-		// mouseover fires again on every re-entry; one popover per link is enough.
-		if (!info || (this.hoverParent.hoverPopover && this.hoverLink === link)) return;
-		this.hoverLink = link;
+		if (!info) return;
+		// mouseover fires again on every re-entry; a shown popover for this link stays.
+		if (this.hover && this.hoverLink === link && this.hover.hoverEl.isConnected) return;
+		this.closeHover();
 		const pop = new HoverPopover(this.hoverParent, link, HOVER_DELAY_MS);
+		this.hover = pop;
+		this.hoverLink = link;
 		pop.hoverEl.addClass("beads-hover");
 		pop.hoverEl.createDiv({ cls: "beads-hover-title", text: info.title || id });
 		const meta = pop.hoverEl.createDiv({ cls: "beads-hover-meta" });
@@ -250,6 +277,21 @@ export class BeadLinks extends Component {
 		});
 		meta.createSpan({ cls: "beads-id", text: id });
 		if (plugin.settings.projects.length > 1) meta.createSpan({ text: project });
+	}
+}
+
+/**
+ * Close a popover in any state. HoverPopover's runtime `hide()` (untyped) clears
+ * its show timer, its target listeners and its document-wide listeners, and
+ * detaches it; unload and detach are the fallback if it is ever missing.
+ */
+function hidePopover(pop: HoverPopover): void {
+	const hide = (pop as unknown as { hide?: () => void }).hide;
+	if (typeof hide === "function") {
+		hide.call(pop);
+	} else {
+		pop.unload();
+		pop.hoverEl.detach();
 	}
 }
 

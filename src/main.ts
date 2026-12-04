@@ -55,7 +55,7 @@ export default class BeadsPlugin extends Plugin {
 	readonly beadIndex = new BeadIndex({
 		projects: () => this.settings.projects.map((p) => p.name),
 		activeProject: () => this.settings.activeProject,
-		readPrefix: (name) => bdIssuePrefix(this.requireBdOptions(name)),
+		readPrefix: (name, signal) => bdIssuePrefix({ ...this.requireBdOptions(name), signal }),
 		readIssues: (name, ids, signal) => bdIssuesById({ ...this.requireBdOptions(name), signal }, ids),
 		delay: (fn, ms) => {
 			const t = window.setTimeout(fn, ms);
@@ -254,7 +254,7 @@ export default class BeadsPlugin extends Plugin {
 		this.restartFeed(0);
 		// Shared prefixes open in the active project.
 		this.beadIndex.invalidate();
-		void this.beadIndex.loadPrefixes(false);
+		this.beadIndex.applyOwnership();
 	}
 
 	/** A project was renamed in settings: open editors and lineage views follow it. */
@@ -373,6 +373,8 @@ export default class BeadsPlugin extends Plugin {
 	refreshAll(): void {
 		this.refreshViews();
 		this.beadIndex.invalidate();
+		// A prefix that failed to read (bd missing, store broken) gets another chance.
+		void this.beadIndex.loadPrefixes();
 	}
 
 	/** Re-read every open Beads pane and the counts (own writes; refreshAll for a manual refresh). */

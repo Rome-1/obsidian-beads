@@ -99,7 +99,7 @@ export interface BeadIndexHost {
 	projects(): string[];
 	activeProject(): string;
 	/** The project's issue prefix ("" if none); throws when bd can't be run there. */
-	readPrefix(project: string): Promise<string>;
+	readPrefix(project: string, signal: AbortSignal): Promise<string>;
 	/** Exactly these beads, any status; IDs that don't exist are left out. */
 	readIssues(project: string, ids: string[], signal: AbortSignal): Promise<BeadIssue[]>;
 	/** Run `fn` after `ms`; returns a cancel function. */
@@ -130,6 +130,8 @@ const CACHE_MAX = 10_000;
  * drops the cache, and listeners re-render and re-ask for what they still
  * show. A failed read caches nothing; the project's IDs are asked again on a
  * later render, no sooner than `RETRY_MS`, or at once after an invalidate.
+ * After a failure, listeners are prompted once more when the pause ends, so
+ * IDs that nothing re-renders are retried once, not forever.
  *
  * A prefix belongs to the project whose `issue_prefix` it is. When projects
  * share a prefix (two clones of one workspace), the active project wins, then
@@ -149,6 +151,9 @@ export class BeadIndex {
 	private recordTick = new Map<string, number>();
 	private tick = 0;
 	private retryAt = new Map<string, number>();
+	/** Projects whose one post-failure retry prompt is used up, until a read works. */
+	private retried = new Set<string>();
+	private cancelRetries = new Set<() => void>();
 	private cancelBatch: (() => void) | null = null;
 	private abort = new AbortController();
 	private chain: Promise<void> = Promise.resolve();
@@ -161,38 +166,46 @@ export class BeadIndex {
 		this.host = host;
 	}
 
-	/** Read every project's prefix. `reread` false only re-applies the active-project rule. */
-	loadPrefixes(reread = true): Promise<void> {
+	/** Read every project's prefix, then apply the ownership rule. */
+	loadPrefixes(): Promise<void> {
 		const load = async () => {
-			if (reread) {
-				const next = new Map<string, string>();
-				for (const name of this.host.projects()) {
-					try {
-						const p = (await this.host.readPrefix(name)).trim();
-						if (p) next.set(name, p);
-					} catch {
-						// No usable root or no bd: that project's IDs stay text.
-					}
-				}
-				this.prefixOf = next;
-			}
-			const active = this.host.activeProject();
-			const byPrefix = new Map<string, string>();
+			const next = new Map<string, string>();
 			for (const name of this.host.projects()) {
-				const p = this.prefixOf.get(name);
-				if (p && (!byPrefix.has(p) || name === active)) byPrefix.set(p, name);
+				if (this.abort.signal.aborted) return;
+				try {
+					const p = (await this.host.readPrefix(name, this.abort.signal)).trim();
+					if (p) next.set(name, p);
+				} catch {
+					// No usable root or no bd: that project's IDs stay text until a refresh.
+				}
 			}
-			const key = JSON.stringify([...byPrefix]);
-			const first = this.prefixKey === null;
-			if (key === this.prefixKey) return;
-			this.prefixKey = key;
-			this.projectOfPrefix = byPrefix;
-			this.re = beadIdMatcher(byPrefix.keys());
-			this.notify();
-			if (!first) this.host.prefixesChanged();
+			if (this.abort.signal.aborted) return;
+			this.prefixOf = next;
+			this.applyOwnership();
 		};
 		this.prefixesLoaded = (this.prefixesLoaded ?? Promise.resolve()).then(load, load);
 		return this.prefixesLoaded;
+	}
+
+	/**
+	 * Decide which project owns each known prefix, now: synchronous, so a click
+	 * right after an active-project switch already opens in the new project.
+	 */
+	applyOwnership(): void {
+		const active = this.host.activeProject();
+		const byPrefix = new Map<string, string>();
+		for (const name of this.host.projects()) {
+			const p = this.prefixOf.get(name);
+			if (p && (!byPrefix.has(p) || name === active)) byPrefix.set(p, name);
+		}
+		const key = JSON.stringify([...byPrefix]);
+		const first = this.prefixKey === null;
+		if (key === this.prefixKey) return;
+		this.prefixKey = key;
+		this.projectOfPrefix = byPrefix;
+		this.re = beadIdMatcher(byPrefix.keys());
+		this.notify();
+		if (!first) this.host.prefixesChanged();
 	}
 
 	/** Resolves once the first prefix load has finished. */
@@ -257,15 +270,24 @@ export class BeadIndex {
 		if (changed) this.notify();
 	}
 
+	/** One bead changed (e.g. saved here): forget it, and let no read already under way restore it. */
+	forget(project: string, id: string): void {
+		const k = key(project, id);
+		if (this.inflight.has(k)) this.recordTick.set(k, ++this.tick);
+		if (this.cache.get(project)?.delete(id)) this.notify();
+	}
+
 	/** Forget what is known about `project` (default: every project); listeners re-ask. */
 	invalidate(project?: string): void {
 		this.gen++;
 		if (project === undefined) {
 			this.cache.clear();
 			this.retryAt.clear();
+			this.retried.clear();
 		} else {
 			this.cache.delete(project);
 			this.retryAt.delete(project);
+			this.retried.delete(project);
 		}
 		this.notify();
 	}
@@ -280,6 +302,8 @@ export class BeadIndex {
 		this.abort.abort();
 		this.cancelBatch?.();
 		this.cancelBatch = null;
+		for (const cancel of this.cancelRetries) cancel();
+		this.cancelRetries.clear();
 		this.queued.clear();
 		this.listeners.clear();
 	}
@@ -310,10 +334,24 @@ export class BeadIndex {
 				}
 				if (this.abort.signal.aborted) return;
 				if (!found) {
-					this.retryAt.set(project, this.host.now() + RETRY_MS);
 					for (let j = i + ID_CHUNK; j < all.length; j++) this.inflight.delete(key(project, all[j]));
+					// A failure from before an invalidate (a manual refresh) must not hold off the new reads.
+					if (gen !== this.gen) {
+						this.notify();
+						break;
+					}
+					this.retryAt.set(project, this.host.now() + RETRY_MS);
+					if (!this.retried.has(project)) {
+						this.retried.add(project);
+						const cancel = this.host.delay(() => {
+							this.cancelRetries.delete(cancel);
+							this.notify();
+						}, RETRY_MS);
+						this.cancelRetries.add(cancel);
+					}
 					break;
 				}
+				this.retried.delete(project);
 				// Beads changed mid-read, so this answer may be stale. Listeners re-asked
 				// while these IDs were in flight; prompt them again so they re-queue.
 				if (gen !== this.gen) {

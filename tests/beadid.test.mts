@@ -74,7 +74,7 @@ const issue = (id: string, title: string, status = "open") => ({ id, title, stat
 /** A host over an in-memory bead set that counts bd calls; timers run on flush(). */
 function fakeHost(existing: string[]) {
 	const calls: string[][] = [];
-	const timers: Array<() => void> = [];
+	const timers: Array<{ fn: () => void; ms: number }> = [];
 	let now = 0;
 	const host: BeadIndexHost = {
 		projects: () => ["p"],
@@ -84,16 +84,21 @@ function fakeHost(existing: string[]) {
 			calls.push(ids);
 			return Promise.resolve(ids.filter((id) => existing.includes(id)).map((id) => issue(id, `T ${id}`)));
 		},
-		delay: (fn) => {
-			timers.push(fn);
-			return () => timers.splice(timers.indexOf(fn), 1);
+		delay: (fn, ms) => {
+			const t = { fn, ms };
+			timers.push(t);
+			return () => void (timers.includes(t) && timers.splice(timers.indexOf(t), 1));
 		},
 		now: () => now,
 		prefixesChanged: () => {},
 	};
+	/** Run due timers: the batch delay always; longer ones only once `advance` passed them. */
 	const flush = async () => {
 		for (let round = 0; round < 3; round++) {
-			while (timers.length) timers.shift()!();
+			for (const t of timers.filter((t) => t.ms <= 1000 || t.ms <= now)) {
+				timers.splice(timers.indexOf(t), 1);
+				t.fn();
+			}
 			for (let i = 0; i < 20; i++) await Promise.resolve();
 		}
 	};
@@ -146,7 +151,7 @@ test("BeadIndex: a shared prefix opens in the active project", async () => {
 	await index.loadPrefixes();
 	assert.equal(index.projectOf("my-app-x1.2"), "b");
 	active = "c";
-	await index.loadPrefixes(false);
+	index.applyOwnership();
 	assert.equal(index.projectOf("my-app-x1.2"), "c");
 });
 
@@ -251,3 +256,118 @@ test("BeadIndex: dispose cancels the pending batch and aborts the read in flight
 	await flush();
 	assert.equal(calls.length, 1);
 });
+
+test("BeadIndex: an active-project switch moves a shared prefix at once, with a prefix read pending", async () => {
+	const { host } = fakeHost([]);
+	let active = "a";
+	let hang = false;
+	const index = new BeadIndex({
+		...host,
+		projects: () => ["a", "b"],
+		activeProject: () => active,
+		readPrefix: () => (hang ? new Promise<string>(() => {}) : Promise.resolve("demo")),
+	});
+	await index.loadPrefixes();
+	hang = true;
+	void index.loadPrefixes();
+	active = "b";
+	index.applyOwnership();
+	assert.equal(index.projectOf("demo-x1"), "b");
+});
+
+test("BeadIndex: a bead saved while it is being read is not restored by the older read", async () => {
+	const { host, calls, flush } = fakeHost([]);
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	const index = new BeadIndex({
+		...host,
+		readIssues: async (_p, ids) => {
+			calls.push(ids);
+			if (calls.length === 1) {
+				await gate;
+				return [issue("demo-a", "Before save")];
+			}
+			return [issue("demo-a", "Saved")];
+		},
+	});
+	index.onChange(() => index.want("p", ["demo-a"]));
+	index.want("p", ["demo-a"]);
+	await flush();
+	index.forget("p", "demo-a");
+	release();
+	await flush();
+	assert.equal(calls.length, 2);
+	assert.deepEqual(index.get("p", "demo-a"), { title: "Saved", status: "open" });
+});
+
+test("BeadIndex: a failure from before a refresh does not hold off the new reads", async () => {
+	const { host, calls, flush } = fakeHost(["demo-a"]);
+	let reject!: (e: Error) => void;
+	const index = new BeadIndex({
+		...host,
+		readIssues: (p, ids, signal) => {
+			if (calls.length > 0) return host.readIssues(p, ids, signal);
+			calls.push(ids);
+			return new Promise<BeadIssue[]>((_r, rej) => (reject = rej));
+		},
+	});
+	index.onChange(() => index.want("p", ["demo-a"]));
+	index.want("p", ["demo-a"]);
+	await flush();
+	index.invalidate();
+	reject(new Error("bd timed out"));
+	await flush();
+	assert.deepEqual(index.get("p", "demo-a"), { title: "T demo-a", status: "open" });
+});
+
+test("BeadIndex: after a failure, listeners are prompted once when the pause ends, not again", async () => {
+	const { host, calls, flush, advance } = fakeHost([]);
+	const index = new BeadIndex({
+		...host,
+		readIssues: (_p, ids) => {
+			calls.push(ids);
+			return Promise.reject(new Error("no bd"));
+		},
+	});
+	let prompts = 0;
+	// Like a reading-view note: it re-asks only when prompted.
+	index.onChange(() => {
+		prompts++;
+		index.want("p", ["demo-a"]);
+	});
+	index.want("p", ["demo-a"]);
+	await flush();
+	assert.equal(calls.length, 1);
+	advance(RETRY_MS);
+	await flush();
+	assert.equal(prompts, 1);
+	assert.equal(calls.length, 2);
+	advance(RETRY_MS * 10);
+	await flush();
+	assert.equal(prompts, 1);
+	assert.equal(calls.length, 2);
+});
+
+test("BeadIndex: dispose stops prefix reads", async () => {
+	const { host } = fakeHost([]);
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	const asked: string[] = [];
+	const index = new BeadIndex({
+		...host,
+		projects: () => ["a", "b"],
+		readPrefix: async (name, signal) => {
+			asked.push(name);
+			await gate;
+			return signal.aborted ? Promise.reject(new Error("aborted")) : "demo";
+		},
+	});
+	const loading = index.loadPrefixes();
+	while (asked.length === 0) await Promise.resolve();
+	index.dispose();
+	release();
+	await loading;
+	assert.deepEqual(asked, ["a"]);
+	assert.equal(index.matcher(), null);
+});
+
