@@ -1,10 +1,12 @@
-import { App, Component, Keymap, setIcon } from "obsidian";
+import { App, Component, setIcon } from "obsidian";
 import { renderUntrustedMarkdown } from "./untrusted";
 
 export interface MarkdownFieldOptions {
 	app: App;
 	/** Owner of the render lifecycle (the editor view). */
 	owner: Component;
+	/** Read on each render: the "Render bead text with Obsidian's renderer" setting. */
+	obsidianRenderer: () => boolean;
 	label: string;
 	placeholder: string;
 	value: string;
@@ -83,18 +85,9 @@ export function renderMarkdownField(
 		}
 		const md = body.createDiv({ cls: "beads-md markdown-rendered" });
 		md.addEventListener("click", (e) => {
+			// Links are followed by renderUntrustedMarkdown's own handler.
 			const target = e.target as HTMLElement;
-			const link = target.closest("a");
-			if (link) {
-				// Internal [[links]] open like they do in a note; external links
-				// and tags keep Obsidian's default handling. Never enter edit mode.
-				if (link.hasClass("internal-link")) {
-					e.preventDefault();
-					const href = link.getAttr("data-href") ?? link.getAttr("href") ?? "";
-					void opts.app.workspace.openLinkText(href, "", Keymap.isModEvent(e));
-				}
-				return;
-			}
+			if (target.closest("a")) return;
 			if (target.closest("button")) return; // e.g. the code-block copy button
 			// Selecting text to copy shouldn't flip into the editor.
 			const sel = window.getSelection();
@@ -102,7 +95,10 @@ export function renderMarkdownField(
 			showEditor();
 		});
 		preview = opts.owner.addChild(new Component());
-		void renderUntrustedMarkdown(opts.app, value, md, preview);
+		void renderUntrustedMarkdown(opts.app, value, md, {
+			obsidianRenderer: opts.obsidianRenderer(),
+			owner: preview,
+		});
 	};
 
 	const showEditor = (focus = true): void => {

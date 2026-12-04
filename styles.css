@@ -452,6 +452,9 @@ select.beads-prop-input {
 .beads-md > :last-child {
 	margin-bottom: 0;
 }
+.beads-md-plain {
+	white-space: pre-wrap;
+}
 .beads-mdfield-empty {
 	color: var(--text-faint);
 	font-style: italic;

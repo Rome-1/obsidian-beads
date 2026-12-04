@@ -219,10 +219,15 @@ local reader, it is still in preview, and today it refuses the default embedded 
   other values can't inject shell metacharacters.
 - Bead text is treated as untrusted, since it can come from anyone who writes to the
   workspace, including by sync. Titles render as plain text. Descriptions, other text
-  fields and comments render as markdown with every `<` escaped (so no raw HTML), code-block
-  language tags dropped (so no other plugin's code block, such as `dataviewjs`, runs), and
-  links other than http(s) and mailto reduced to text. Markdown images still load, as in
-  any note. Data-controlled values are also passed after a `--` sentinel (or as
+  fields and comments render as markdown through a bundled parser, not Obsidian's note
+  renderer, so no other plugin sees bead text (no `dataviewjs` blocks or Dataview inline
+  queries run) and nothing from the vault is embedded (`![[note]]` is just a link). Raw
+  HTML shows as text, links other than http(s) and mailto are reduced to text, and a
+  `[[wikilink]]` opens only if the note exists: clicking one never creates a note.
+  Markdown images from http(s) still load, as in any note. To let plugins such as
+  Dataview run on bead text anyway, turn on "Render bead text with Obsidian's renderer"
+  in settings; only do that if you trust everyone who writes to the beads database.
+  Data-controlled values are also passed after a `--` sentinel (or as
   `--flag=value`) so they can't be reparsed as `bd` flags.
 - The plugin runs `bd` against whatever `.beads/` your projects point at (including
   an auto-detected vault-local one). It never executes anything *from* the dataset — but
