@@ -13,7 +13,6 @@ import {
 	PRIORITIES,
 	EDITABLE_STATUSES,
 } from "./types";
-import { renderPriorityDot } from "./row";
 import { renderMarkdownField, MarkdownFieldHandle } from "./mdfield";
 import {
 	EditModel,
@@ -25,16 +24,8 @@ import {
 	modelFromIssue,
 	modelsEqual,
 } from "./editmodel";
-import { renderUntrustedMarkdown } from "./untrusted";
-import {
-	bdShow,
-	bdUpdate,
-	bdCreate,
-	bdDepList,
-	bdComments,
-	BdError,
-	BdOptions,
-} from "./bd";
+import { BeadRelations } from "./relations";
+import { bdShow, bdUpdate, bdCreate, BdError, BdOptions } from "./bd";
 
 interface EditorState {
 	id?: string;
@@ -49,7 +40,7 @@ interface EditorState {
  * like a native Obsidian note: a title, a Properties panel of typed controls
  * (status / priority / type / assignee / labels), then a markdown description
  * body. Save writes only the fields that changed via `bd update`. Dependencies
- * and the comment thread render read-only below.
+ * and the comment thread render below (see relations.ts).
  */
 export class BeadEditorView extends ItemView {
 	private id: string | null = null;
@@ -64,6 +55,7 @@ export class BeadEditorView extends ItemView {
 	private saveBtn: HTMLButtonElement | null = null;
 	private revertBtn: HTMLButtonElement | null = null;
 	private textFields: MarkdownFieldHandle[] = [];
+	private relations: BeadRelations | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -121,7 +113,7 @@ export class BeadEditorView extends ItemView {
 	}
 
 	onClose(): Promise<void> {
-		this.disposeTextFields();
+		this.disposeRendered();
 		this.contentEl.empty();
 		return Promise.resolve();
 	}
@@ -140,7 +132,7 @@ export class BeadEditorView extends ItemView {
 
 	private message(text: string, isError = false): void {
 		const root = this.contentEl;
-		this.disposeTextFields();
+		this.disposeRendered();
 		root.empty();
 		root.addClass("beads-editor");
 		root.createDiv({
@@ -224,7 +216,7 @@ export class BeadEditorView extends ItemView {
 		const issue = this.issue;
 		if (!creating && !issue) return;
 		const root = this.contentEl;
-		this.disposeTextFields();
+		this.disposeRendered();
 		root.empty();
 		root.addClass("beads-editor");
 
@@ -377,8 +369,14 @@ export class BeadEditorView extends ItemView {
 					text: metaBits.join("  ·  "),
 				});
 			}
-			void this.loadDeps(root.createDiv({ cls: "beads-editor-deps" }));
-			void this.loadComments(root.createDiv({ cls: "beads-editor-comments" }));
+			this.relations = new BeadRelations(root, this, {
+				app: this.app,
+				id: issue.id,
+				opts: () => this.resolveOpts(),
+				openBead: (id) => void this.plugin.openBead(id, this.project ?? undefined),
+				obsidianRenderer: () => this.plugin.settings.renderWithObsidian,
+			});
+			void this.relations.refresh();
 		} else {
 			titleInput.focus();
 		}
@@ -386,11 +384,14 @@ export class BeadEditorView extends ItemView {
 
 	/**
 	 * Release every text field (preview components + edit-mode document
-	 * listeners). Call before anything empties `contentEl`.
+	 * listeners) and the relations' markdown. Call before anything empties
+	 * `contentEl`.
 	 */
-	private disposeTextFields(): void {
+	private disposeRendered(): void {
 		for (const f of this.textFields) f.dispose();
 		this.textFields = [];
+		this.relations?.dispose();
+		this.relations = null;
 	}
 
 	private textField(
@@ -574,82 +575,6 @@ export class BeadEditorView extends ItemView {
 				btn.disabled = false;
 				btn.setText("Create");
 			}
-		}
-	}
-
-	// --- dependencies (read-only) ----------------------------------------
-
-	private async loadDeps(container: HTMLElement): Promise<void> {
-		const opts = this.resolveOpts();
-		if (!opts || !this.id) return;
-		try {
-			const [blockedBy, blocks] = await Promise.all([
-				bdDepList(opts, this.id, "down"), // what this depends on
-				bdDepList(opts, this.id, "up"), // what depends on this
-			]);
-			this.renderDepSection(container, "Blocked by", blockedBy);
-			this.renderDepSection(container, "Blocks", blocks);
-		} catch (e) {
-			container.createDiv({
-				cls: "beads-editor-cerr",
-				text: `Couldn't load dependencies: ${(e as Error).message}`,
-			});
-		}
-	}
-
-	private renderDepSection(
-		container: HTMLElement,
-		label: string,
-		deps: BeadIssue[],
-	): void {
-		if (deps.length === 0) return;
-		container.createEl("h4", { cls: "beads-editor-section", text: label });
-		const list = container.createDiv({ cls: "beads-dep-list" });
-		for (const d of deps) {
-			const item = list.createDiv({ cls: "beads-dep-item" });
-			if (d.status === "closed") item.addClass("beads-row-closed");
-			renderPriorityDot(item, d.priority ?? 2);
-			item.createSpan({ cls: "beads-dep-id", text: d.id });
-			item.createSpan({ cls: "beads-dep-title", text: d.title });
-			item.onclick = () => void this.plugin.openBead(d.id, this.project ?? undefined);
-		}
-	}
-
-	// --- comments (read-only, markdown) ----------------------------------
-
-	private async loadComments(container: HTMLElement): Promise<void> {
-		const opts = this.resolveOpts();
-		if (!opts || !this.id) return;
-		let comments;
-		try {
-			comments = await bdComments(opts, this.id);
-		} catch (e) {
-			container.createDiv({
-				cls: "beads-editor-cerr",
-				text: `Couldn't load comments: ${(e as Error).message}`,
-			});
-			return;
-		}
-		if (comments.length === 0) return;
-		container.createEl("h4", {
-			cls: "beads-editor-section",
-			text: `Comments (${comments.length})`,
-		});
-		for (const c of comments) {
-			const card = container.createDiv({ cls: "beads-comment" });
-			const head = card.createDiv({ cls: "beads-comment-head" });
-			head.createSpan({
-				cls: "beads-comment-author",
-				text: c.author ?? "unknown",
-			});
-			if (c.created_at) {
-				head.createSpan({ cls: "beads-comment-date", text: c.created_at });
-			}
-			const bodyEl = card.createDiv({ cls: "beads-comment-body markdown-rendered" });
-			await renderUntrustedMarkdown(this.app, c.text ?? "", bodyEl, {
-				obsidianRenderer: this.plugin.settings.renderWithObsidian,
-				owner: this,
-			});
 		}
 	}
 }
