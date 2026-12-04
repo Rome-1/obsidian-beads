@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+	BdError,
 	buildUpdateArgs,
 	parseAssigneeNames,
 	parseComments,
@@ -10,6 +11,7 @@ import {
 	parseLabelNames,
 	parseTypeNames,
 	parseBdVersion,
+	truncatedHead,
 	versionAtLeast,
 } from "../src/bd.ts";
 
@@ -174,4 +176,15 @@ test("versionAtLeast compares component-wise, not lexically", () => {
 	assert.equal(versionAtLeast([2, 0, 0], min), true);
 	assert.equal(versionAtLeast([1, 2, 2], min), false, "the installed 1.2.2 has no journal");
 	assert.equal(versionAtLeast([0, 9, 9], min), false);
+});
+
+test("truncatedHead reads bd 1.3.4's truncation payload, bare or enveloped", () => {
+	const fail = (stdout: string) => new BdError("bd events failed", "", { stdout });
+	const payload = { code: "events_journal_truncated", error: "…", floor: 5, head: 11, since: 1 };
+	assert.equal(truncatedHead(fail(JSON.stringify({ ...payload, schema_version: 1 }, null, 2))), 11);
+	assert.equal(truncatedHead(fail(JSON.stringify({ data: payload, schema_version: 1 }, null, 2))), 11);
+	// Any other failure is not a truncation, so the caller rethrows it.
+	assert.equal(truncatedHead(fail('{"error": "--since must be zero or a positive sequence number", "schema_version": 1}')), null);
+	assert.equal(truncatedHead(fail("")), null);
+	assert.equal(truncatedHead(new Error("spawn failed")), null);
 });

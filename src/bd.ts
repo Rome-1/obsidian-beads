@@ -600,30 +600,34 @@ async function readJournalAfter(
 			opts,
 		));
 	} catch (e) {
-		// Exit 1 with the truncation payload on stdout (pretty-printed JSON).
-		const cause = e instanceof BdError ? (e.cause as { stdout?: unknown }) : undefined;
-		const out = typeof cause?.stdout === "string" ? cause.stdout : "";
-		try {
-			const d = JSON.parse(out) as { code?: string; head?: number };
-			if (d.code === "events_journal_truncated" && typeof d.head === "number") {
-				return { kind: "truncated", head: d.head };
-			}
-		} catch {
-			/* not the truncation payload */
-		}
+		const head = truncatedHead(e);
+		if (head !== null) return { kind: "truncated", head };
 		throw e;
 	}
-	// TODO(1): these two parses bypass `parseJson`, so they don't unwrap bd's v2
-	// envelope (BD_JSON_ENVELOPE=1, the default in bd 2.0). `bd events` needs
-	// bd >= 1.3.0, which isn't installed here, so the enveloped shape of a JSONL
-	// stream and of the truncation payload is unverified — fix once it can be
-	// checked against a real binary instead of guessed. Same for `parseRecord`
-	// in journal.ts. (`bd vc status --json` is already confirmed to wrap, so
-	// `bdHeadCommit` goes through `parseJson`.)
+	// One bare JSON record per line. BD_JSON_ENVELOPE=1 wraps only the
+	// truncation payload, never the records, so they skip `parseJson`.
 	const lines = stdout.trim().split("\n").filter((l) => l.startsWith("{"));
 	if (lines.length === 0) return { kind: "none" };
 	const last = JSON.parse(lines[lines.length - 1]) as { seq?: number };
 	return typeof last.seq === "number" ? { kind: "record", seq: last.seq } : { kind: "none" };
+}
+
+/**
+ * The head seq from a failed `bd events tail --json`, if it failed because the
+ * checkpoint is below the retained window. bd exits 1 and prints
+ * `{"code": "events_journal_truncated", "since", "floor", "head"}` on stdout,
+ * inside the `data` envelope when BD_JSON_ENVELOPE=1. Exported for unit tests.
+ */
+export function truncatedHead(e: unknown): number | null {
+	const cause = e instanceof BdError ? (e.cause as { stdout?: unknown }) : undefined;
+	if (typeof cause?.stdout !== "string") return null;
+	try {
+		const d = unwrapEnvelope(JSON.parse(cause.stdout)) as { code?: unknown; head?: unknown } | null;
+		if (d?.code === "events_journal_truncated" && typeof d.head === "number") return d.head;
+	} catch {
+		/* not the truncation payload */
+	}
+	return null;
 }
 
 /**
