@@ -64,10 +64,10 @@ export function currentRange(state: EditorState, key: number, expected: string):
 	return r;
 }
 
-/** Whether some pending range in `state` is exactly [from, to). */
-export function isPendingAt(state: EditorState, from: number, to: number): boolean {
+/** Whether [from, to) shares any text with a pending range; ranges that only touch do not. */
+export function overlapsPending(state: EditorState, from: number, to: number): boolean {
 	for (const r of state.field(pendingField, false)?.values() ?? []) {
-		if (r.from === from && r.to === to) return true;
+		if (r.from < to && from < r.to) return true;
 	}
 	return false;
 }

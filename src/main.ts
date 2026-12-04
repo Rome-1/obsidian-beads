@@ -7,6 +7,7 @@ import {
 	Notice,
 	Plugin,
 	SuggestModal,
+	TFile,
 	WorkspaceLeaf,
 } from "obsidian";
 import { existsSync } from "fs";
@@ -26,7 +27,7 @@ import {
 } from "./types";
 import { BdError, BdOptions, bdCreate, bdReadyCount, invalidateReadCache } from "./bd";
 import { draftFromSelection, replacementText, trimSelection } from "./selection";
-import { currentRange, isPendingAt, pendingField, trackEffect, untrackEffect } from "./pending";
+import { currentRange, overlapsPending, pendingField, trackEffect, untrackEffect } from "./pending";
 import type { EditorView } from "@codemirror/view";
 import { registerBeadsCodeBlock } from "./codeblock";
 import { BeadsFeed, FeedStatus } from "./feed";
@@ -63,8 +64,10 @@ export default class BeadsPlugin extends Plugin {
 	readonly embeds = new Set<() => void>();
 	private embedTimer: number | null = null;
 	private pendingSeq = 0;
-	/** Set on unload so a bd call still in flight never writes into a note afterward. */
+	/** Set on unload so a bd call still in flight never touches a note, view or notice afterward. */
 	private unloaded = false;
+	/** Cancels queued and running creates from a selection when the plugin unloads. */
+	private readonly createAbort = new AbortController();
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -177,6 +180,7 @@ export default class BeadsPlugin extends Plugin {
 
 	onunload(): void {
 		this.unloaded = true;
+		this.createAbort.abort();
 		this.feed.stop();
 		for (const t of [this.countsTimer, this.restartTimer, this.embedTimer]) {
 			if (t !== null) window.clearTimeout(t);
@@ -348,20 +352,22 @@ export default class BeadsPlugin extends Plugin {
 		const view = (editor as unknown as { cm?: EditorView }).cm;
 		if (!file || !view || !view.state.field(pendingField, false)) return;
 		const sel = view.state.selection.main;
-		const { text, lead } = trimSelection(view.state.sliceDoc(sel.from, sel.to));
+		const raw = view.state.sliceDoc(sel.from, sel.to);
+		const { text, lead } = trimSelection(raw);
 		if (!text) return;
 		const from = sel.from + lead;
 		const to = from + text.length;
-		if (isPendingAt(view.state, from, to)) {
-			new Notice("Beads: a bead is already being created from this selection.");
+		if (overlapsPending(view.state, from, to)) {
+			new Notice("Beads: a bead is already being created from this text.");
 			return;
 		}
 		const opts = this.bdOptions();
 		if (!opts) {
-			new Notice("Beads: set a project path that contains a .beads/ database in Beads settings.");
+			new Notice("Beads: open settings and set a project path that contains a .beads folder.");
 			return;
 		}
-		const draft = draftFromSelection(text, this.app.vault.getName(), file.path);
+		// The untrimmed selection, so an indented first line keeps its indent.
+		const draft = draftFromSelection(raw, this.app.vault.getName(), file.path);
 		if (!draft) {
 			new Notice("Beads: the selection has no text to use as a title.");
 			return;
@@ -373,14 +379,22 @@ export default class BeadsPlugin extends Plugin {
 		};
 		let id: string;
 		try {
-			id = await bdCreate(opts, { ...draft, type: "task", priority: 2 });
+			id = await bdCreate(
+				{ ...opts, signal: this.createAbort.signal },
+				{ ...draft, type: "task", priority: 2 },
+			);
 		} catch (e) {
+			if (this.unloaded) return;
 			untrack();
 			new Notice(`Beads: ${e instanceof BdError ? e.message : `Create failed: ${String(e)}`}`, 8000);
 			return;
 		}
+		if (this.unloaded) return;
 		this.refreshViews();
-		const range = this.unloaded || !view.dom.isConnected ? null : currentRange(view.state, key, text);
+		// Same TFile object, not the same path: a rename keeps the object, and
+		// the backlink already in the bead is left as written.
+		const range =
+			view.dom.isConnected && this.fileOf(editor) === file ? currentRange(view.state, key, text) : null;
 		if (!range) {
 			untrack();
 			new Notice(`Beads: created ${id}, but the note changed or closed meanwhile, so the selection was left as is.`, 8000);
@@ -395,6 +409,14 @@ export default class BeadsPlugin extends Plugin {
 		} catch (e) {
 			new Notice(`Beads: created ${id}, but writing it into the note failed: ${String(e)}`, 8000);
 		}
+	}
+
+	/** The file a markdown editor shows right now, or null if no open view owns it. */
+	private fileOf(editor: Editor): TFile | null {
+		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+			if (leaf.view instanceof MarkdownView && leaf.view.editor === editor) return leaf.view.file;
+		}
+		return null;
 	}
 
 	private panes(): BeadsView[] {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EditorState } from "@codemirror/state";
 import {
 	currentRange,
-	isPendingAt,
+	overlapsPending,
 	pendingField,
 	trackEffect,
 	untrackEffect,
@@ -49,9 +49,14 @@ test("a range whose text no longer matches, or that was untracked, is not return
 	assert.equal(currentRange(gone, 1, "Task line"), null);
 });
 
-test("isPendingAt sees a pending range at its current position only", () => {
-	assert.equal(isPendingAt(tracked(), FROM, TO), true);
+test("overlapsPending: any shared text counts, touching ranges do not, and it follows the shift", () => {
+	assert.equal(overlapsPending(tracked(), FROM, TO), true);
+	assert.equal(overlapsPending(tracked(), FROM - 3, FROM + 2), true);
+	assert.equal(overlapsPending(tracked(), TO - 2, TO + 5), true);
+	assert.equal(overlapsPending(tracked(), FROM + 2, TO - 2), true);
+	assert.equal(overlapsPending(tracked(), 0, FROM), false);
+	assert.equal(overlapsPending(tracked(), TO, TO + 4), false);
 	const moved = edit(tracked(), 0, 0, "zz");
-	assert.equal(isPendingAt(moved, FROM, TO), false);
-	assert.equal(isPendingAt(moved, FROM + 2, TO + 2), true);
+	assert.equal(overlapsPending(moved, FROM, FROM + 1), false);
+	assert.equal(overlapsPending(moved, FROM + 2, TO + 2), true);
 });
