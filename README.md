@@ -35,9 +35,10 @@ who tracks work in `bd` and lives in Obsidian.
   or back to `open` to reopen — priority, type, assignee, labels) and **markdown text
   fields** (description, design, notes, acceptance criteria) that render as preview and
   open for editing on click. Save (or ⌘/Ctrl-S) writes only the changed fields via
-  `bd update`. **Blocked by** / **Blocks** and the **comment thread** (rendered
-  markdown) show below: add a blocker by searching your beads (`bd dep add`), remove
-  one with its **×** (`bd dep remove`), and add a comment (`bd comments add`).
+  `bd update`. Dependencies (**Blocked by** / **Blocks**, with parent, child and other
+  links under their own headings) and the **comment thread** (rendered markdown) show
+  below: add a blocker by searching your beads (`bd dep add`), remove one with its
+  **×** (`bd dep remove`), and add a comment (`bd comments add`).
 - 🧬 **Lineage graph** — the git-fork button in the editor (or *Beads: Show lineage of
   current bead*) opens a navigable graph of everything the bead depends on (left) and
   everything that depends on it (right), transitively. Click a bead to re-centre,
