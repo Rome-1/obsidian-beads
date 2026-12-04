@@ -10,18 +10,26 @@ export interface BeadDraft {
 	description: string;
 }
 
-/** The first non-empty line split into its indent plus block marker and the text after them. */
-function firstLine(selection: string): { prefix: string; rest: string } {
-	const line = selection.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
-	const indent = line.slice(0, line.length - line.trimStart().length);
-	const body = line.trim();
-	const marker = LEAD.exec(body)?.[0] ?? "";
-	return { prefix: indent + marker, rest: body.slice(marker.length) };
+/**
+ * `selection` without its leading and trailing whitespace, and how many
+ * characters were cut from the front. The bead replaces only this core, so the
+ * line breaks and indent around the selection survive in the note.
+ */
+export function trimSelection(selection: string): { text: string; lead: number } {
+	const text = selection.trim();
+	return { text, lead: text ? selection.indexOf(text) : 0 };
 }
 
-/** What replaces the selection: the first line's block marker, then the id, so a task line stays a task line. */
+/** The block marker (`#`, `>`, `- [ ]`, `1.`) at the start of trimmed text, and the rest of its first line. */
+function firstLine(text: string): { marker: string; rest: string } {
+	const line = text.split(/\r?\n/)[0] ?? "";
+	const marker = LEAD.exec(line)?.[0] ?? "";
+	return { marker, rest: line.slice(marker.length) };
+}
+
+/** What replaces the trimmed selection (see trimSelection): its first block marker, then the id, so a task line stays a task line. */
 export function replacementText(selection: string, id: string): string {
-	return firstLine(selection).prefix + id;
+	return firstLine(trimSelection(selection).text).marker + id;
 }
 
 /**
@@ -29,7 +37,7 @@ export function replacementText(selection: string, id: string): string {
  * word boundary. null when nothing readable is left (a selection of `---`).
  */
 export function deriveTitle(selection: string): string | null {
-	let title = firstLine(selection).rest.replace(/\s+/g, " ").trim();
+	let title = firstLine(trimSelection(selection).text).rest.replace(/\s+/g, " ").trim();
 	if (!/[\p{L}\p{N}]/u.test(title)) return null;
 	if (title.length > MAX_TITLE) {
 		const cut = title.slice(0, MAX_TITLE - 1);
@@ -67,23 +75,9 @@ export function draftFromSelection(
 ): BeadDraft | null {
 	const title = deriveTitle(selection);
 	if (title === null) return null;
-	const body = selection.trim();
-	const oneShortLine = !body.includes("\n") && title === body;
+	// Only blank lines at the edges go; the first line's indent is code or list structure.
+	const body = selection.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+	const oneShortLine = !body.includes("\n") && title === body.trim();
 	const link = sourceLink(vault, file);
 	return { title, description: oneShortLine ? link : `${body}\n\n${link}` };
-}
-
-/**
- * `data` with [from, to) replaced by `id`, or null when that range no longer
- * holds `expected` (the note changed while bd was creating the bead).
- */
-export function replaceRange(
-	data: string,
-	from: number,
-	to: number,
-	expected: string,
-	id: string,
-): string | null {
-	if (from < 0 || to > data.length || data.slice(from, to) !== expected) return null;
-	return data.slice(0, from) + id + data.slice(to);
 }

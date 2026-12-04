@@ -5,9 +5,9 @@ import {
 	deriveTitle,
 	draftFromSelection,
 	obsidianUri,
-	replaceRange,
 	replacementText,
 	sourceLink,
+	trimSelection,
 } from "../src/selection.ts";
 
 test("title is the first non-empty line without block markers", () => {
@@ -59,13 +59,6 @@ test("one-line selection: description is just the link; multi-line: selection th
 	assert.equal(draftFromSelection("---", "V", "n.md"), null);
 });
 
-test("replaceRange swaps the range only when it still holds the expected text", () => {
-	assert.equal(replaceRange("a foo b", 2, 5, "foo", "x-1"), "a x-1 b");
-	assert.equal(replaceRange("a fox b", 2, 5, "foo", "x-1"), null);
-	assert.equal(replaceRange("a foo", 2, 9, "foo", "x-1"), null);
-	assert.equal(replaceRange("foo", -1, 2, "fo", "x-1"), null);
-});
-
 test("the replacement keeps the first line's block marker and indent", () => {
 	assert.equal(replacementText("- [ ] Write it", "demo-p0w"), "- [ ] demo-p0w");
 	assert.equal(replacementText("# Heading", "x-1"), "# x-1");
@@ -73,11 +66,24 @@ test("the replacement keeps the first line's block marker and indent", () => {
 	assert.equal(replacementText("1. step", "x-1"), "1. x-1");
 	assert.equal(replacementText("- item", "x-1"), "- x-1");
 	assert.equal(replacementText("> - nested", "x-1"), "> - x-1");
-	assert.equal(replacementText("  - indented", "x-1"), "  - x-1");
+	assert.equal(replacementText("  - indented", "x-1"), "- x-1");
 });
 
 test("multi-line and plain selections: first line's marker only; no marker, bare id", () => {
 	assert.equal(replacementText("- [x] a\n- b\n- c", "x-1"), "- [x] x-1");
 	assert.equal(replacementText("\n\n## Late start\nbody", "x-1"), "## x-1");
 	assert.equal(replacementText("plain words", "x-1"), "x-1");
+});
+
+test("a selection that runs to the next line start keeps its line breaks outside the replaced core", () => {
+	const t = trimSelection("\n  - [ ] Task\n");
+	assert.deepEqual(t, { text: "- [ ] Task", lead: 3 });
+	assert.equal(replacementText("\n  - [ ] Task\n", "x-1"), "- [ ] x-1");
+	assert.deepEqual(trimSelection("  \n"), { text: "", lead: 0 });
+});
+
+test("description keeps the first line's indent and drops only edge blank lines", () => {
+	const d = draftFromSelection("\n\n    code line\n      more\n\n", "V", "n.md");
+	assert.equal(d?.title, "code line");
+	assert.equal(d?.description, `    code line\n      more\n\n${sourceLink("V", "n.md")}`);
 });

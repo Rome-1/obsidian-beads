@@ -7,7 +7,6 @@ import {
 	Notice,
 	Plugin,
 	SuggestModal,
-	TFile,
 	WorkspaceLeaf,
 } from "obsidian";
 import { existsSync } from "fs";
@@ -26,7 +25,9 @@ import {
 	VIEW_TYPE_BEADS_LINEAGE,
 } from "./types";
 import { BdError, BdOptions, bdCreate, bdReadyCount, invalidateReadCache } from "./bd";
-import { draftFromSelection, replaceRange, replacementText } from "./selection";
+import { draftFromSelection, replacementText, trimSelection } from "./selection";
+import { currentRange, isPendingAt, pendingField, trackEffect, untrackEffect } from "./pending";
+import type { EditorView } from "@codemirror/view";
 import { registerBeadsCodeBlock } from "./codeblock";
 import { BeadsFeed, FeedStatus } from "./feed";
 import { JournalRecord, affectsCounts } from "./journal";
@@ -61,6 +62,9 @@ export default class BeadsPlugin extends Plugin {
 	/** Re-render callbacks of the `beads` code blocks currently on screen. */
 	readonly embeds = new Set<() => void>();
 	private embedTimer: number | null = null;
+	private pendingSeq = 0;
+	/** Set on unload so a bd call still in flight never writes into a note afterward. */
+	private unloaded = false;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -150,6 +154,7 @@ export default class BeadsPlugin extends Plugin {
 		this.addSettingTab(new BeadsSettingTab(this.app, this));
 
 		registerBeadsCodeBlock(this);
+		this.registerEditorExtension(pendingField);
 
 		this.statusBarEl = this.addStatusBarItem();
 		this.statusBarEl.addClass("beads-statusbar");
@@ -171,6 +176,7 @@ export default class BeadsPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		this.unloaded = true;
 		this.feed.stop();
 		for (const t of [this.countsTimer, this.restartTimer, this.embedTimer]) {
 			if (t !== null) window.clearTimeout(t);
@@ -331,66 +337,64 @@ export default class BeadsPlugin extends Plugin {
 	 * selection for the new id. Created at once, not through the editor form:
 	 * the form is a tab that outlives this call, and the point is to stay in
 	 * the note; type and priority are one click away in the bead's own tab.
-	 * The note is only touched after bd succeeds, and only if the selected
-	 * range still holds the same text.
+	 *
+	 * bd takes a while, so the range is tracked through the edits made
+	 * meanwhile (`pendingField`). The note is written only through the
+	 * originating editor, only after bd succeeds, and only if that editor is
+	 * still open, the range was not edited, and the plugin is still loaded.
 	 */
 	private async createFromSelection(editor: Editor, ctx: MarkdownView | MarkdownFileInfo): Promise<void> {
 		const file = ctx.file;
-		const selection = editor.getSelection();
-		if (!file || !selection.trim()) return;
+		const view = (editor as unknown as { cm?: EditorView }).cm;
+		if (!file || !view || !view.state.field(pendingField, false)) return;
+		const sel = view.state.selection.main;
+		const { text, lead } = trimSelection(view.state.sliceDoc(sel.from, sel.to));
+		if (!text) return;
+		const from = sel.from + lead;
+		const to = from + text.length;
+		if (isPendingAt(view.state, from, to)) {
+			new Notice("Beads: a bead is already being created from this selection.");
+			return;
+		}
 		const opts = this.bdOptions();
 		if (!opts) {
 			new Notice("Beads: set a project path that contains a .beads/ database in Beads settings.");
 			return;
 		}
-		const draft = draftFromSelection(selection, this.app.vault.getName(), file.path);
+		const draft = draftFromSelection(text, this.app.vault.getName(), file.path);
 		if (!draft) {
 			new Notice("Beads: the selection has no text to use as a title.");
 			return;
 		}
-		const a = editor.posToOffset(editor.getCursor("from"));
-		const b = editor.posToOffset(editor.getCursor("to"));
-		const from = Math.min(a, b);
-		const to = Math.max(a, b);
+		const key = ++this.pendingSeq;
+		view.dispatch({ effects: trackEffect(key, from, to) });
+		const untrack = () => {
+			if (view.dom.isConnected) view.dispatch({ effects: untrackEffect(key) });
+		};
 		let id: string;
 		try {
 			id = await bdCreate(opts, { ...draft, type: "task", priority: 2 });
 		} catch (e) {
+			untrack();
 			new Notice(`Beads: ${e instanceof BdError ? e.message : `Create failed: ${String(e)}`}`, 8000);
 			return;
 		}
 		this.refreshViews();
-		if (await this.replaceSelection(file, from, to, selection, replacementText(selection, id))) {
+		const range = this.unloaded || !view.dom.isConnected ? null : currentRange(view.state, key, text);
+		if (!range) {
+			untrack();
+			new Notice(`Beads: created ${id}, but the note changed or closed meanwhile, so the selection was left as is.`, 8000);
+			return;
+		}
+		try {
+			view.dispatch({
+				changes: { from: range.from, to: range.to, insert: replacementText(text, id) },
+				effects: untrackEffect(key),
+			});
 			new Notice(`Beads: created ${id}`);
-		} else {
-			new Notice(`Beads: created ${id}, but the note changed meanwhile, so the selection was left as is.`, 8000);
+		} catch (e) {
+			new Notice(`Beads: created ${id}, but writing it into the note failed: ${String(e)}`, 8000);
 		}
-	}
-
-	private async replaceSelection(
-		file: TFile,
-		from: number,
-		to: number,
-		expected: string,
-		id: string,
-	): Promise<boolean> {
-		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-			const view = leaf.view;
-			if (!(view instanceof MarkdownView) || view.file?.path !== file.path) continue;
-			const ed = view.editor;
-			const start = ed.offsetToPos(from);
-			const end = ed.offsetToPos(to);
-			if (ed.getRange(start, end) !== expected) return false;
-			ed.replaceRange(id, start, end);
-			return true;
-		}
-		let done = false;
-		await this.app.vault.process(file, (data) => {
-			const next = replaceRange(data, from, to, expected, id);
-			done = next !== null;
-			return next ?? data;
-		});
-		return done;
 	}
 
 	private panes(): BeadsView[] {
