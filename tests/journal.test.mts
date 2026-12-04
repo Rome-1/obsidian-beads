@@ -106,6 +106,15 @@ test("applyRecord marks Ready stale instead of guessing (only bd knows)", () => 
 	assert.ok(!stale.has("closed"));
 });
 
+test("applyRecord leaves a custom-status bead in Ready for bd to settle (bd >= 1.3.1)", () => {
+	// bd's Ready holds custom statuses in the `active` category, e.g. `triaged:active`.
+	const t = tabs({ ready: [issue({ id: "bd-a1" })] });
+	const stale = applyRecord(t, rec({ issue_id: "bd-a1", issue: issue({ id: "bd-a1", status: "triaged" }) }));
+	assert.deepEqual(ids(t.ready), ["bd-a1"]);
+	assert.equal(t.ready.issues[0].status, "triaged");
+	assert.ok(!stale.has("closed"));
+});
+
 test("applyRecord never touches a tab that isn't loaded", () => {
 	const t = tabs({ closed: [issue({ id: "bd-a1", status: "closed" })] });
 	t.closed.loaded = false;

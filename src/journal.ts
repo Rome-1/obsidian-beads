@@ -3,6 +3,8 @@ import type { BeadIssue } from "./types";
 /**
  * One line of `bd events tail` (bd >= 1.3.0). `issue` is the bead's full state
  * AFTER the change, or null on delete; `is_blocked` appears only when true.
+ * Records also carry `ts`, `actor`, and `dep` or `comment` for those ops; the
+ * views need only the new state.
  */
 export interface JournalRecord {
 	seq: number;
@@ -44,6 +46,10 @@ export function byPriority(issues: BeadIssue[]): BeadIssue[] {
 		);
 }
 
+// Built-in statuses that are never ready. Not "anything but open": since bd
+// 1.3.1, Ready also holds custom statuses in the `active` category.
+const NOT_READY = new Set(["in_progress", "blocked", "deferred", "closed", "pinned", "hooked"]);
+
 /**
  * Does an issue belong in a tab? "yes" and "no" are exact. "maybe" means the
  * tab is computed by bd from more than the record carries (Ready also hides
@@ -60,7 +66,7 @@ function fits(tab: TabKey, i: BeadIssue, now: number): "yes" | "maybe" | "no" {
 			return blocked && i.status !== "closed" ? "maybe" : "no";
 		case "ready": {
 			const deferred = !!i.defer_until && Date.parse(i.defer_until) > now;
-			if (i.status !== "open" || blocked || deferred || i.ephemeral || i.pinned) {
+			if (NOT_READY.has(i.status) || blocked || deferred || i.ephemeral || i.pinned) {
 				return "no";
 			}
 			return "maybe";
