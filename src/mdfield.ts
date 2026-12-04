@@ -1,10 +1,8 @@
-import { App, Component, Keymap, setIcon } from "obsidian";
+import { App, setIcon } from "obsidian";
 import { renderUntrustedMarkdown } from "./untrusted";
 
 export interface MarkdownFieldOptions {
 	app: App;
-	/** Owner of the render lifecycle (the editor view). */
-	owner: Component;
 	label: string;
 	placeholder: string;
 	value: string;
@@ -20,7 +18,7 @@ export interface MarkdownFieldOptions {
 }
 
 export interface MarkdownFieldHandle {
-	/** Unload the preview's render component and edit-mode listeners (call before re-rendering the view). */
+	/** Remove the edit-mode listeners (call before re-rendering the view). */
 	dispose(): void;
 }
 
@@ -38,7 +36,6 @@ export function renderMarkdownField(
 	opts: MarkdownFieldOptions,
 ): MarkdownFieldHandle {
 	let value = opts.value;
-	let preview: Component | null = null;
 	let editing = false;
 	/** Removes the edit-mode pointer listeners (see showEditor). */
 	let detach: (() => void) | null = null;
@@ -52,13 +49,6 @@ export function renderMarkdownField(
 	toggle.addEventListener("mousedown", (e) => e.preventDefault());
 	const body = wrap.createDiv({ cls: "beads-mdfield-body" });
 
-	const dropPreview = (): void => {
-		if (preview) {
-			opts.owner.removeChild(preview);
-			preview = null;
-		}
-	};
-
 	const stopTracking = (): void => {
 		detach?.();
 		detach = null;
@@ -67,7 +57,6 @@ export function renderMarkdownField(
 	const showPreview = (): void => {
 		editing = false;
 		stopTracking();
-		dropPreview();
 		body.empty();
 		setIcon(toggle, "pencil");
 		toggle.setAttr("aria-label", `Edit ${opts.label.toLowerCase()}`);
@@ -83,32 +72,19 @@ export function renderMarkdownField(
 		}
 		const md = body.createDiv({ cls: "beads-md markdown-rendered" });
 		md.addEventListener("click", (e) => {
-			const target = e.target as HTMLElement;
-			const link = target.closest("a");
-			if (link) {
-				// Internal [[links]] open like they do in a note; external links
-				// and tags keep Obsidian's default handling. Never enter edit mode.
-				if (link.hasClass("internal-link")) {
-					e.preventDefault();
-					const href = link.getAttr("data-href") ?? link.getAttr("href") ?? "";
-					void opts.app.workspace.openLinkText(href, "", Keymap.isModEvent(e));
-				}
-				return;
-			}
-			if (target.closest("button")) return; // e.g. the code-block copy button
+			// Links are followed by renderUntrustedMarkdown's own handler.
+			if ((e.target as HTMLElement).closest("a")) return;
 			// Selecting text to copy shouldn't flip into the editor.
 			const sel = window.getSelection();
 			if (sel && !sel.isCollapsed) return;
 			showEditor();
 		});
-		preview = opts.owner.addChild(new Component());
-		void renderUntrustedMarkdown(opts.app, value, md, preview);
+		renderUntrustedMarkdown(opts.app, value, md);
 	};
 
 	const showEditor = (focus = true): void => {
 		editing = true;
 		stopTracking();
-		dropPreview();
 		body.empty();
 		setIcon(toggle, "eye");
 		toggle.setAttr("aria-label", "Preview");
@@ -170,9 +146,6 @@ export function renderMarkdownField(
 	else showPreview();
 
 	return {
-		dispose: () => {
-			stopTracking();
-			dropPreview();
-		},
+		dispose: stopTracking,
 	};
 }

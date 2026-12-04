@@ -401,7 +401,6 @@ export class BeadEditorView extends ItemView {
 		this.textFields.push(
 			renderMarkdownField(parent, {
 				app: this.app,
-				owner: this,
 				label: field.label,
 				placeholder: field.placeholder,
 				value: this.model[field.key],
@@ -644,8 +643,8 @@ export class BeadEditorView extends ItemView {
 			if (c.created_at) {
 				head.createSpan({ cls: "beads-comment-date", text: c.created_at });
 			}
-			const bodyEl = card.createDiv({ cls: "beads-comment-body" });
-			await renderUntrustedMarkdown(this.app, c.text ?? "", bodyEl, this);
+			const bodyEl = card.createDiv({ cls: "beads-comment-body markdown-rendered" });
+			renderUntrustedMarkdown(this.app, c.text ?? "", bodyEl);
 		}
 	}
 }

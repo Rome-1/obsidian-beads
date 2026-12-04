@@ -1,0 +1,48 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { untrustedMarkdownToHtml as html } from "../src/untrusted-html.ts";
+
+test("raw HTML in bead text is shown as text, not markup", () => {
+	const out = html('<img src=x onerror=alert(1)>\n\nhi <b>there</b> <iframe src="https://x">');
+	assert.doesNotMatch(out, /<(img|b|iframe)\b/);
+	assert.match(out, /&lt;b&gt;there&lt;\/b&gt;/);
+});
+
+test("links keep an href only for http, https and mailto", () => {
+	const out = html(
+		[
+			"[a](https://example.com) [b](mailto:x@example.com) <http://example.org>",
+			"[c](javascript:alert(1)) [d](obsidian://open?vault=x) [e](file:///etc/passwd)",
+			"[f][r]",
+			"",
+			"[r]: obsidian://open?vault=x",
+		].join("\n"),
+	);
+	const hrefs = [...out.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+	assert.deepEqual(hrefs, ["https://example.com", "mailto:x@example.com", "http://example.org"]);
+	assert.match(out, /<br>c d e<br>f<\/p>/);
+});
+
+test("wikilinks become internal links with no href, and embeds do not embed", () => {
+	const out = html("Source: [[folder/note.md]] [[Note#Part|shown]] ![[Secret]] [g](folder/other%20note.md)");
+	assert.equal(
+		out,
+		'<p>Source: <a class="internal-link" data-href="folder/note.md">folder/note.md</a> ' +
+			'<a class="internal-link" data-href="Note#Part">shown</a> ' +
+			'!<a class="internal-link" data-href="Secret">Secret</a> ' +
+			'<a class="internal-link" data-href="folder/other note.md">g</a></p>\n',
+	);
+});
+
+test("images load only from http(s); others show their alt text", () => {
+	const out = html("![ok](https://example.com/a.png) ![local](Secret.png) ![f](file:///x.png)");
+	assert.match(out, /<img src="https:\/\/example\.com\/a\.png" alt="ok">/);
+	assert.equal(out.match(/<img/g)?.length, 1);
+	assert.match(out, /local f/);
+});
+
+test("task checkboxes render read-only with Obsidian's task classes", () => {
+	const out = html("- [x] done\n- [ ] open");
+	assert.match(out, /<li class="task-list-item is-checked" data-task="x"><input class="task-list-item-checkbox" type="checkbox" disabled checked>done<\/li>/);
+	assert.match(out, /<li class="task-list-item" data-task=" "><input class="task-list-item-checkbox" type="checkbox" disabled>open<\/li>/);
+});

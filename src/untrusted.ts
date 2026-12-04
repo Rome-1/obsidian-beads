@@ -1,50 +1,53 @@
-import { App, Component, MarkdownRenderer } from "obsidian";
-import { defangMarkdown } from "./defang";
+import { App, Keymap, sanitizeHTMLToDom } from "obsidian";
+import { isExternalUrl, linkPath, untrustedMarkdownToHtml } from "./untrusted-html";
 
 /**
  * Render markdown that anyone could have written (bead text arrives from
  * teammates, agents and `bd dolt pull`) without letting it act on the vault.
  *
- * - Every `<` is escaped before rendering, so no raw HTML reaches the parser:
- *   no iframes, no `<img>` beacons, no markup. Deciding where HTML is "really"
- *   code is the parser's job, and a second, hand-written guess at it can be
- *   steered, so this does not try. Inside code, where markdown shows entities
- *   literally, the escape is turned back into `<` after rendering.
- * - Whatever follows ``` or ~~~ on its line is dropped, wherever in the line
- *   the fence sits, so a fence can't hand its body to another plugin's
- *   code-block processor (a `dataviewjs` block would otherwise run as
- *   JavaScript). This errs wide: prose with an inline ``` loses the rest of
- *   that line. See `defangMarkdown`.
- * - Links whose scheme isn't http(s) or mailto (`obsidian://`, `file://`, ...)
- *   are reduced to their text. Internal [[links]] carry no scheme and stay.
+ * It does not go through `MarkdownRenderer.render`: that hands the text to
+ * every installed plugin's code-block and post-processors (Dataview runs
+ * `= …` and `$= …` inline queries and `dataviewjs` blocks), transcludes
+ * `![[embeds]]` from the vault, and lets a processor add links after any
+ * scrub. A bundled parser with raw HTML shown as text builds the HTML
+ * instead (see `untrustedMarkdownToHtml`), Obsidian's sanitizer turns it
+ * into DOM, and this checks links and images once more on the result.
+ *
+ * Internal links open only when they resolve to a vault file; clicking an
+ * unresolved one does nothing rather than create a note.
  *
  * Markdown images (`![](https://...)`) still load, as they do in any note.
  */
-export async function renderUntrustedMarkdown(
+export function renderUntrustedMarkdown(
 	app: App,
 	text: string,
 	el: HTMLElement,
-	owner: Component,
-): Promise<void> {
-	await MarkdownRenderer.render(app, defangMarkdown(text), el, "", owner);
-	for (const code of Array.from(el.querySelectorAll("code"))) {
-		restoreLt(code);
-	}
-	for (const a of Array.from(el.querySelectorAll("a[href]"))) {
-		const href = a.getAttribute("href") ?? "";
-		const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1]?.toLowerCase();
-		if (scheme && !["http", "https", "mailto"].includes(scheme)) {
+): void {
+	el.appendChild(sanitizeHTMLToDom(untrustedMarkdownToHtml(text)));
+	for (const a of Array.from(el.querySelectorAll("a"))) {
+		if (a.hasClass("internal-link")) {
+			a.removeAttribute("href");
+			const target = a.getAttr("data-href") ?? "";
+			if (!app.metadataCache.getFirstLinkpathDest(linkPath(target), "")) {
+				a.addClass("is-unresolved");
+			}
+		} else if (!isExternalUrl(a.getAttr("href") ?? "")) {
 			a.replaceWith(a.textContent ?? "");
 		}
 	}
-}
-
-function restoreLt(node: Node): void {
-	for (const child of Array.from(node.childNodes)) {
-		if (child.nodeType === Node.TEXT_NODE) {
-			child.textContent = (child.textContent ?? "").replace(/&lt;/g, "<");
-		} else {
-			restoreLt(child);
+	for (const img of Array.from(el.querySelectorAll("img"))) {
+		if (!/^https?:/i.test(img.getAttr("src") ?? "")) {
+			img.replaceWith(img.getAttr("alt") ?? "");
 		}
 	}
+	// The listener lives and dies with `el`, which the caller owns.
+	el.addEventListener("click", (e) => {
+		const link = (e.target as HTMLElement).closest("a.internal-link");
+		if (!link) return;
+		e.preventDefault();
+		const target = link.getAttr("data-href") ?? "";
+		if (app.metadataCache.getFirstLinkpathDest(linkPath(target), "")) {
+			void app.workspace.openLinkText(target, "", Keymap.isModEvent(e));
+		}
+	});
 }
