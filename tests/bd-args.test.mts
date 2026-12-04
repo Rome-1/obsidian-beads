@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+	BdError,
+	bdErrorText,
+	buildCommentAddArgs,
+	buildDepArgs,
 	buildUpdateArgs,
 	parseAssigneeNames,
 	parseComments,
@@ -61,6 +65,28 @@ test("labels diff into repeated add/remove flags; other fields keep their form",
 
 test("no fields → just the id (bd reports nothing to update)", () => {
 	assert.deepEqual(buildUpdateArgs("pk-1", {}), ["update", "--", "pk-1"]);
+});
+
+test("comment text and dep ids go after the -- sentinel, each one argv token", () => {
+	assert.deepEqual(buildCommentAddArgs("-pk-1", "--status=closed\nline 2"), [
+		"comments",
+		"add",
+		"--",
+		"-pk-1",
+		"--status=closed\nline 2",
+	]);
+	assert.deepEqual(buildDepArgs("add", "pk-1", "-pk-2"), ["dep", "add", "--type=blocks", "--", "pk-1", "-pk-2"]);
+	assert.deepEqual(buildDepArgs("remove", "pk-1", "pk-2"), ["dep", "remove", "--", "pk-1", "pk-2"]);
+});
+
+test("bdErrorText shows bd's Error line, not the command line that repeats the input", () => {
+	const e = new BdError(
+		"bd dep failed: Command failed: bd dep add --type=blocks -- pk-1 pk-2\nError: adding dependency would create a cycle",
+		"warning: something\nError: adding dependency would create a cycle\n",
+	);
+	assert.equal(bdErrorText(e), "adding dependency would create a cycle");
+	assert.equal(bdErrorText(new BdError('bd binary not found at "bd".')), 'bd binary not found at "bd".');
+	assert.equal(bdErrorText(new Error("boom")), "boom");
 });
 
 // --- JSON parsers for the pane's filter options (shapes from bd 1.2.2) -----
