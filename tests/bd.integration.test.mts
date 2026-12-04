@@ -167,12 +167,15 @@ test("comments add stores flag-looking and multi-line text verbatim", { skip }, 
 
 test("dep add makes a blocks edge and dep remove drops it", { skip }, async () => {
 	const [a, b] = await Promise.all([create("dep a"), create("dep b")]);
+	const ready = async () => (await bdReady(opts, 0)).some((i) => i.id === a);
+	assert.ok(await ready(), "a starts ready");
 	await bdDepAdd(opts, a, b);
 	const down = await bdDepList(opts, a, "down");
 	assert.deepEqual(down.map((d) => [d.id, d.dependency_type]), [[b, "blocks"]]);
-	assert.ok(!(await bdReady(opts, 0)).some((i) => i.id === a), "a is no longer ready");
+	assert.ok(!(await ready()), "a blocked by open b is not ready");
 	await bdDepRemove(opts, a, b);
 	assert.deepEqual(await bdDepList(opts, a, "down"), []);
+	assert.ok(await ready(), "a is ready again");
 });
 
 test("dep add refuses a cycle or a self-dependency with bd's own message", { skip }, async () => {
