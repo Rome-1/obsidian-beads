@@ -633,32 +633,30 @@ export function truncatedHead(e: unknown): number | null {
 /**
  * The highest journal seq, without reading the whole journal (it can hold
  * 100k+ records). bd has no "head" query, so gallop with one-record probes
- * until one comes back empty, bisect down to a small window, then read that
- * window. About 2·log2(head / 2048) cheap calls, run once per (re)start.
+ * until one comes back empty, then bisect down to the head. Every read is a
+ * single record: a wider final read can hold thousands of full issues and
+ * overflow the output cap. About 2·log2(head) cheap calls, once per (re)start.
  */
 export async function bdJournalHead(opts: BdOptions): Promise<number> {
-	const WINDOW = 2048;
 	const first = await readJournalAfter(opts, 0, 1);
 	if (first.kind === "truncated") return first.head;
 	if (first.kind === "none") return 0;
 	let lo = first.seq; // a seq known to exist
 	let hi = 0; // a checkpoint known to have nothing after it
-	for (let s = Math.max(WINDOW, lo); !hi; s *= 2) {
+	for (let s = lo; !hi; s *= 2) {
 		const p = await readJournalAfter(opts, s, 1);
 		if (p.kind === "truncated") return p.head;
 		if (p.kind === "none") hi = s;
 		else lo = p.seq;
 	}
-	while (hi - lo > WINDOW) {
+	while (lo < hi) {
 		const mid = Math.floor((lo + hi) / 2);
 		const p = await readJournalAfter(opts, mid, 1);
 		if (p.kind === "truncated") return p.head;
 		if (p.kind === "none") hi = mid;
 		else lo = p.seq;
 	}
-	const tail = await readJournalAfter(opts, lo - 1, hi - lo + 1);
-	if (tail.kind === "truncated") return tail.head;
-	return tail.kind === "record" ? tail.seq : lo;
+	return lo;
 }
 
 /**
