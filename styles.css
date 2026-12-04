@@ -877,3 +877,8 @@ select.beads-prop-input {
 	resize: vertical;
 	font-family: var(--font-text);
 }
+.beads-dep-type {
+	flex: 0 0 auto;
+	color: var(--text-faint);
+	font-size: var(--font-smaller);
+}

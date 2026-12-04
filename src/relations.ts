@@ -3,6 +3,7 @@ import type { BeadIssue } from "./types";
 import { renderPriorityDot } from "./row";
 import { renderUntrustedMarkdown } from "./untrusted";
 import { BeadSuggest } from "./bead-suggest";
+import { DepGroup, groupDeps } from "./depgroups";
 import {
 	bdCommentAdd,
 	bdComments,
@@ -31,14 +32,16 @@ export interface RelationsContext {
 
 /**
  * An existing bead's dependencies and comment thread, below the editor's
- * fields. "Blocked by" rows can be removed and a blocker added; "Blocks" is
- * read-only, since each of those edges belongs to the other bead, one click
- * away. Comments can be added. Each write re-reads its own section in place,
+ * fields. Edges are grouped by type (see depgroups.ts). "Blocked by" rows can
+ * be removed and a blocker added; every other group is read-only: "Blocks"
+ * edges belong to the other bead, one click away, and the editor only makes
+ * `blocks` edges, so it doesn't remove other kinds. Comments can be added. Each write re-reads its own section in place,
  * without touching the rest of the editor.
  */
 export class BeadRelations {
 	private readonly blockedByList: HTMLElement;
-	private readonly blocksEl: HTMLElement;
+	/** Every dependency group other than "Blocked by". */
+	private readonly otherDepsEl: HTMLElement;
 	private readonly commentsHead: HTMLElement;
 	private readonly commentsList: HTMLElement;
 	/** Owns the comment markdown renders; replaced on every comments refresh. */
@@ -60,7 +63,7 @@ export class BeadRelations {
 		deps.createEl("h4", { cls: "beads-editor-section", text: "Blocked by" });
 		this.blockedByList = deps.createDiv({ cls: "beads-dep-list" });
 		this.renderBlockerInput(deps);
-		this.blocksEl = deps.createDiv();
+		this.otherDepsEl = deps.createDiv();
 
 		const comments = parent.createDiv({ cls: "beads-editor-comments" });
 		this.commentsHead = comments.createEl("h4", { cls: "beads-editor-section", text: "Comments" });
@@ -113,19 +116,20 @@ export class BeadRelations {
 				bdDepList(opts, this.ctx.id, "up"), // what depends on this
 			]);
 			if (seq !== this.depsSeq) return;
-			this.blockerIds = new Set([this.ctx.id, ...blockedBy.map((d) => d.id)]);
+			const [blockers, ...down] = groupDeps(blockedBy, "down");
+			this.blockerIds = new Set([this.ctx.id, ...blockers.deps.map((d) => d.id)]);
 			this.blockedByList.empty();
-			for (const d of blockedBy) this.renderDep(this.blockedByList, d, true);
-			this.blocksEl.empty();
-			if (blocks.length) {
-				this.blocksEl.createEl("h4", { cls: "beads-editor-section", text: "Blocks" });
-				const list = this.blocksEl.createDiv({ cls: "beads-dep-list" });
-				for (const d of blocks) this.renderDep(list, d, false);
+			for (const d of blockers.deps) this.renderDep(this.blockedByList, d, blockers);
+			this.otherDepsEl.empty();
+			for (const g of [...down, ...groupDeps(blocks, "up")]) {
+				this.otherDepsEl.createEl("h4", { cls: "beads-editor-section", text: g.label });
+				const list = this.otherDepsEl.createDiv({ cls: "beads-dep-list" });
+				for (const d of g.deps) this.renderDep(list, d, g);
 			}
 		} catch (e) {
 			if (seq !== this.depsSeq) return;
 			this.blockedByList.empty();
-			this.blocksEl.empty();
+			this.otherDepsEl.empty();
 			this.blockedByList.createDiv({
 				cls: "beads-editor-cerr",
 				text: `Couldn't load dependencies: ${(e as Error).message}`,
@@ -133,15 +137,17 @@ export class BeadRelations {
 		}
 	}
 
-	private renderDep(list: HTMLElement, d: BeadIssue, removable: boolean): void {
+	private renderDep(list: HTMLElement, d: BeadIssue, group: DepGroup): void {
 		const item = list.createDiv({ cls: "beads-dep-item" });
 		if (d.status === "closed") item.addClass("beads-row-closed");
 		renderPriorityDot(item, d.priority ?? 2);
 		item.createSpan({ cls: "beads-dep-id", text: d.id });
 		item.createSpan({ cls: "beads-dep-title", text: d.title });
+		if (group.showType && d.dependency_type) {
+			item.createSpan({ cls: "beads-dep-type", text: d.dependency_type });
+		}
 		item.onclick = () => this.ctx.openBead(d.id);
-		// A parent shows here too, but un-parenting is not "remove a blocker".
-		if (!removable || d.dependency_type === "parent-child") return;
+		if (!group.removable) return;
 		const x = item.createEl("button", {
 			cls: "clickable-icon beads-dep-remove",
 			attr: { "aria-label": `Remove blocker ${d.id}` },
