@@ -1,9 +1,9 @@
-import { ChildProcess, spawn } from "child_process";
-import { FSWatcher, watch } from "fs";
+import { type ChildProcess, spawn } from "child_process";
+import { type FSWatcher, watch } from "fs";
 import { join } from "path";
 import {
 	BdError,
-	BdOptions,
+	type BdOptions,
 	bdHeadCommit,
 	bdJournalEnabled,
 	bdJournalHead,
@@ -12,7 +12,7 @@ import {
 	parseBdVersion,
 	versionAtLeast,
 } from "./bd";
-import { JournalRecord, parseRecord } from "./journal";
+import { type JournalRecord, parseRecord } from "./journal";
 
 /**
  * How the plugin learns that beads changed.
@@ -98,7 +98,13 @@ export class BeadsFeed {
 	private failures = 0;
 	private retryTimer: number | null = null;
 
-	constructor(private host: FeedHost) {}
+	// An explicit field (not a parameter property) so Node's type stripping
+	// can load this module in tests.
+	private host: FeedHost;
+
+	constructor(host: FeedHost) {
+		this.host = host;
+	}
 
 	get current(): FeedStatus {
 		return this.status;
