@@ -13,6 +13,9 @@ import { isExternalUrl, linkPath, untrustedMarkdownToHtml } from "./untrusted-ht
  * instead (see `untrustedMarkdownToHtml`), Obsidian's sanitizer turns it
  * into DOM, and this checks links and images once more on the result.
  *
+ * Text the parser won't or can't take (very long, or nested too deep) shows
+ * as plain text instead.
+ *
  * Internal links open only when they resolve to a vault file; clicking an
  * unresolved one does nothing rather than create a note.
  *
@@ -23,7 +26,22 @@ export function renderUntrustedMarkdown(
 	text: string,
 	el: HTMLElement,
 ): void {
-	el.appendChild(sanitizeHTMLToDom(untrustedMarkdownToHtml(text)));
+	const html = untrustedMarkdownToHtml(text);
+	if (html !== null) {
+		try {
+			renderHtml(app, html, el);
+			return;
+		} catch {
+			// A failure here must cost only this field or comment, not the
+			// ones rendered after it.
+			el.empty();
+		}
+	}
+	el.createDiv({ cls: "beads-md-plain", text });
+}
+
+function renderHtml(app: App, html: string, el: HTMLElement): void {
+	el.appendChild(sanitizeHTMLToDom(html));
 	for (const a of Array.from(el.querySelectorAll("a"))) {
 		if (a.hasClass("internal-link")) {
 			a.removeAttribute("href");

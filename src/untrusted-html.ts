@@ -13,10 +13,25 @@ import { Marked, type Tokens } from "marked";
  * - Images load only from http(s); any other source shows its alt text.
  * - `![[embeds]]` are not supported: the `!` stays as text before a link.
  * - Fenced code keeps no language, which nothing downstream reads anyway.
+ *
+ * Returns null for text it won't or can't render (too long, or nested too
+ * deep for the parser); the caller shows that as plain text.
  */
-export function untrustedMarkdownToHtml(text: string): string {
-	return marked.parse(text, { async: false });
+export function untrustedMarkdownToHtml(text: string): string | null {
+	if (text.length > MAX_RENDERED_LENGTH) return null;
+	try {
+		return marked.parse(text, { async: false });
+	} catch {
+		// Deep nesting overflows marked's recursive parser.
+		return null;
+	}
 }
+
+/**
+ * Longer text is shown as plain text. marked is quadratic on some inline runs
+ * (`_a_a_a…`): about 0.5 s at this length, 15 s at 100,000 characters.
+ */
+export const MAX_RENDERED_LENGTH = 20_000;
 
 /** Schemes a rendered link may keep as its href. */
 export const EXTERNAL_SCHEMES = ["http", "https", "mailto"];
@@ -64,7 +79,6 @@ const marked = new Marked({
 		{
 			name: "wikilink",
 			level: "inline",
-			start: (src: string) => src.indexOf("[["),
 			tokenizer(src: string): WikilinkToken | undefined {
 				const m = /^\[\[([^[\]\n]+)\]\]/.exec(src);
 				if (!m) return undefined;
