@@ -236,15 +236,21 @@ export class BeadsFeed {
 	// --- journal ---------------------------------------------------------
 
 	private async startJournal(opts: BdOptions, gen: number): Promise<void> {
+		// Probe into locals: a superseded start must not overwrite the
+		// checkpoint of the project that replaced it.
+		let head: number;
+		let commit: string;
 		try {
-			this.lastSeq = await bdJournalHead(opts);
-			this.lastCommit = await bdHeadCommit(opts);
+			head = await bdJournalHead(opts);
+			commit = await bdHeadCommit(opts);
 		} catch (e) {
 			if (gen !== this.gen) return;
 			this.startPolling(true, `Couldn't read the events journal: ${(e as Error).message}`);
 			return;
 		}
 		if (gen !== this.gen) return;
+		this.lastSeq = head;
+		this.lastCommit = commit;
 		this.failures = 0;
 		this.recordsSinceBeat = 0;
 		this.spawnFollow(opts, gen);
@@ -361,8 +367,9 @@ export class BeadsFeed {
 			// missing, so rebuild from current state and follow from the head.
 			// If the head can't be read, fall through to the backoff below.
 			try {
-				this.lastSeq = await bdJournalHead(opts);
+				const head = await bdJournalHead(opts);
 				if (gen !== this.gen) return;
+				this.lastSeq = head;
 				invalidateReadCache();
 				this.host.onRebuild("journal truncated");
 				this.spawnFollow(opts, gen);
