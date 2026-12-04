@@ -11,7 +11,6 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -30,6 +29,7 @@ import {
 import { applyRecord, parseRecord, type JournalRecord, type TabKey, type TabList } from "../src/journal.ts";
 import type { BeadIssue } from "../src/types.ts";
 import type { FeedHost } from "../src/feed.ts";
+import { loadFeed } from "./load-feed.mts";
 
 const BD = process.env.BD_BIN ?? "bd";
 /** The caller's environment minus anything that could reach a real database. */
@@ -184,19 +184,7 @@ test("real create/update/dep/comment/close/delete and custom-status records patc
 });
 
 test("BeadsFeed follows the journal end to end and stops its follower", { skip, timeout: 60_000 }, async () => {
-	// feed.ts imports its siblings without an extension, as the bundler allows.
-	const hooks = registerHooks({
-		resolve(specifier, context, next) {
-			if (/^\.\.?\/[^.]*$/.test(specifier) && context.parentURL?.includes("/src/")) {
-				return next(`${specifier}.ts`, context);
-			}
-			return next(specifier, context);
-		},
-	});
-	const g = globalThis as { window?: unknown };
-	g.window ??= globalThis;
-	const { BeadsFeed } = await import("../src/feed.ts");
-	hooks.deregister();
+	const { BeadsFeed } = await loadFeed();
 
 	const opts = await journaledDb();
 	await create(opts, "before the feed starts");
@@ -218,7 +206,8 @@ test("BeadsFeed follows the journal end to end and stops its follower", { skip, 
 			const timer = setTimeout(() => reject(new Error(`no ${what} record from the follower`)), 20_000);
 			notify = () => {
 				if (records.some(want)) {
-							resolve();
+					clearTimeout(timer);
+					resolve();
 				}
 			};
 			notify();
