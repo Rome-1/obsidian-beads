@@ -59,6 +59,8 @@ export class BeadRelations {
 	/** Owns the comment markdown renders; replaced on every comments refresh. */
 	private md: Component | null = null;
 	private disposed = false;
+	/** Closed on dispose: a re-render can remove the input under an open popup. */
+	private suggest: BeadSuggest | null = null;
 	private depsSeq = 0;
 	private commentsSeq = 0;
 	/** Ids that may not be added as blockers: this bead and its current blockers. */
@@ -90,6 +92,7 @@ export class BeadRelations {
 
 	dispose(): void {
 		this.disposed = true;
+		this.suggest?.close();
 		this.dropMarkdown();
 		// Any read still in flight finds a newer seq and drops its result.
 		this.depsSeq++;
@@ -186,13 +189,13 @@ export class BeadRelations {
 		const input = parent.createEl("input", {
 			cls: "beads-dep-add",
 			type: "text",
-			attr: { placeholder: "+ blocker (search beads)", "aria-label": "Add blocker" },
+			attr: { placeholder: "Search for a blocker", "aria-label": "Add blocker" },
 		});
-		const suggest = new BeadSuggest(this.ctx.app, input, {
+		const suggest = (this.suggest = new BeadSuggest(this.ctx.app, input, {
 			beads: () => this.candidates,
 			exclude: () => this.blockerIds,
 			pick: (id) => void this.addBlocker(id, input),
-		});
+		}));
 		// Re-list on every focus, so beads created since show up.
 		input.addEventListener("focus", () => {
 			this.candidatesLoad ??= this.loadCandidates().then(() => {
