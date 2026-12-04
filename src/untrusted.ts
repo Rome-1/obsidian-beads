@@ -1,4 +1,5 @@
 import { App, Component, MarkdownRenderer } from "obsidian";
+import { defangMarkdown } from "./defang";
 
 /**
  * Render markdown that anyone could have written (bead text arrives from
@@ -9,10 +10,11 @@ import { App, Component, MarkdownRenderer } from "obsidian";
  *   code is the parser's job, and a second, hand-written guess at it can be
  *   steered, so this does not try. Inside code, where markdown shows entities
  *   literally, the escape is turned back into `<` after rendering.
- * - The language word on any line that opens with ``` or ~~~ is dropped, so a
- *   fence can't hand its body to another plugin's code-block processor (a
- *   `dataviewjs` block would otherwise run as JavaScript). This errs wide: a
- *   paragraph that merely starts with backticks just loses that word.
+ * - Whatever follows ``` or ~~~ on its line is dropped, wherever in the line
+ *   the fence sits, so a fence can't hand its body to another plugin's
+ *   code-block processor (a `dataviewjs` block would otherwise run as
+ *   JavaScript). This errs wide: prose with an inline ``` loses the rest of
+ *   that line. See `defangMarkdown`.
  * - Links whose scheme isn't http(s) or mailto (`obsidian://`, `file://`, ...)
  *   are reduced to their text. Internal [[links]] carry no scheme and stay.
  *
@@ -24,7 +26,7 @@ export async function renderUntrustedMarkdown(
 	el: HTMLElement,
 	owner: Component,
 ): Promise<void> {
-	await MarkdownRenderer.render(app, prepare(text), el, "", owner);
+	await MarkdownRenderer.render(app, defangMarkdown(text), el, "", owner);
 	for (const code of Array.from(el.querySelectorAll("code"))) {
 		restoreLt(code);
 	}
@@ -35,14 +37,6 @@ export async function renderUntrustedMarkdown(
 			a.replaceWith(a.textContent ?? "");
 		}
 	}
-}
-
-export function prepare(text: string): string {
-	return text
-		.split("\n")
-		.map((line) => line.replace(/^(\s*(?:`{3,}|~{3,}))\s*[^\s`~]*/, "$1"))
-		.join("\n")
-		.replace(/</g, "&lt;");
 }
 
 function restoreLt(node: Node): void {
