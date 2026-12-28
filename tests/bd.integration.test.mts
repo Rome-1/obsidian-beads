@@ -27,6 +27,7 @@ import {
 	bdIssuesById,
 	bdLabelNames,
 	bdHeadCommit,
+	bdIssuePrefix,
 	bdReady,
 	bdShow,
 	bdReadyCount,
@@ -37,6 +38,7 @@ import {
 } from "../src/bd.ts";
 import { buildLineage, DEFAULT_LINEAGE_OPTIONS } from "../src/lineage.ts";
 import { projectRoot } from "../src/projects.ts";
+import { draftFromSelection } from "../src/selection.ts";
 import {
 	EMPTY_FILTER,
 	NO_ASSIGNEE,
@@ -299,6 +301,24 @@ test("filter dropdown options come from real bd output", { skip }, async () => {
 	for (const t of ["task", "bug", "feature", "epic"]) assert.ok(types.includes(t), t);
 });
 
+// --- bead links in notes ------------------------------------------------------
+
+test("bead links: the prefix, and exactly the listed beads that exist, closed included", { skip }, async () => {
+	assert.equal(await bdIssuePrefix(opts), "it");
+	const parent = await create("linked parent");
+	const child = (JSON.parse(bd("create", "--title=linked child", "--parent", parent, "--json")) as { id: string }).id;
+	assert.equal(child, `${parent}.1`);
+	await bdUpdate(opts, child, { status: "closed" });
+	const asked = [parent, child, "it-zzzzzz", parent.slice(0, -1)];
+	for (const read of [() => bdIssuesById(opts, asked), () => withEnvelope(() => bdIssuesById(opts, asked))]) {
+		const found = (await read()).map((i) => [i.id, i.status, i.title]).sort();
+		assert.deepEqual(found, [
+			[parent, "open", "linked parent"],
+			[child, "closed", "linked child"],
+		]);
+	}
+});
+
 // --- bd v2 JSON envelope -------------------------------------------------------
 
 test("every bd call reads the same data with BD_JSON_ENVELOPE=1 (bd v2.0 default)", { skip }, async () => {
@@ -398,4 +418,18 @@ test("bdHeadCommit moves when the workspace commits, so the heartbeat can see sy
 	// readable. A silently empty string would break the heartbeat, so reject it.
 	assert.notEqual(after, "", "an empty commit would make every heartbeat look unchanged");
 	assert.ok(typeof before === "string" && typeof after === "string");
+});
+
+test("a create-from-selection description (multi-line, link, odd characters) round-trips through bdCreate", { skip }, async () => {
+	const draft = draftFromSelection(
+		"--title=evil <b>\n\n- [ ] item `x` $(date) \"q\" 'r'\n  ünï\tcode",
+		"My Vault",
+		"Odd #dir/a&b (1).md",
+	);
+	assert.ok(draft);
+	const id = await bdCreate(opts, { ...draft, type: "task", priority: 2 });
+	const issue = await bdShow(opts, id);
+	assert.equal(issue?.title, "--title=evil <b>");
+	assert.equal(issue?.description, draft.description);
+	assert.match(issue?.description ?? "", /obsidian:\/\/open\?vault=My%20Vault&file=Odd%20%23dir%2Fa%26b%20%281%29\.md$/);
 });

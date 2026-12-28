@@ -617,6 +617,8 @@ export class BeadEditorView extends ItemView {
 			await this.explicitly(async () => {
 				await bdUpdate(target, issue.id, f);
 				new Notice(`Beads: updated ${issue.id}`);
+				// Bead links of an inactive project have no feed to tell them.
+				if (this.project !== null) this.plugin.beadIndex.forget(this.project, issue.id);
 				this.plugin.refreshViews();
 				await this.readBead(false); // reflect canonical stored values (updated_at, etc.)
 			});
@@ -654,6 +656,7 @@ export class BeadEditorView extends ItemView {
 				labels: this.model.labels.length ? this.model.labels : undefined,
 			});
 			new Notice(`Beads: created ${id}`);
+			if (this.project !== null) this.plugin.beadIndex.forget(this.project, id);
 			this.plugin.refreshViews();
 			// Switch this same tab into edit mode on the new bead.
 			this.id = id;
