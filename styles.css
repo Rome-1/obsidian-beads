@@ -842,3 +842,40 @@ select.beads-prop-input {
 	color: var(--text-error);
 	font-size: var(--font-ui-small);
 }
+
+/* Bead IDs in notes: links to the bead, with a hover card. */
+.beads-id-link {
+	color: var(--link-color);
+	text-decoration-line: var(--link-decoration);
+	cursor: var(--cursor-link);
+}
+.beads-id-link:hover {
+	color: var(--link-color-hover);
+	text-decoration-line: var(--link-decoration-hover);
+}
+.popover.hover-popover.beads-hover {
+	flex-direction: column;
+	width: auto;
+	max-width: 360px;
+	height: auto;
+	min-height: 0;
+	padding: var(--size-4-2) var(--size-4-3);
+}
+.beads-hover-title {
+	font-weight: var(--font-semibold);
+	color: var(--text-normal);
+}
+.beads-hover-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+	margin-top: var(--size-4-1);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+.beads-hover-status.is-closed {
+	color: var(--text-faint);
+}
+.beads-hover-status.is-in_progress {
+	color: var(--color-blue);
+}

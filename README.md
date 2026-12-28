@@ -46,6 +46,9 @@ who tracks work in `bd` and lives in Obsidian.
   blank (`bd create`).
 - 📄 **Live `beads` code blocks** — embed a query in any note (Dataview-style) and get
   the same clickable rows inline. See [Embedding queries](#embedding-queries-in-notes).
+- 🔗 **Bead IDs in notes are links** — write `demo-a1b` (or a child, `demo-a1b.1`) in
+  any note and it opens the bead when clicked, with its title and status on hover, in
+  reading view and Live Preview. See [Bead links in notes](#bead-links-in-notes).
 - 🔢 **Status-bar count** — an ambient `● N ready` even when the pane is closed.
 - 🗃️ **Multiple projects** — keep several `bd` workspaces and switch between them with
   *Beads: Switch project* or the dropdown in the pane header. See
@@ -139,6 +142,22 @@ second) — never on a timer — and share a global read cache, so many blocks w
 `bd`. Live changes come from the active project, so a block pinned to another project
 with `project:` re-runs only when the note renders.
 
+## Bead links in notes
+
+Any bead ID in a note, such as `demo-a1b` or `demo-a1b.1`, turns into a link: click it
+to open the bead, hover it for its title and status. It works in reading view and Live
+Preview; in Live Preview, the ID your cursor is on stays plain text so you can edit it.
+IDs in code, in existing links and URLs, and in frontmatter stay as they are, and so
+does anything that only looks like an ID (`demo-zzz` when no such bead exists).
+
+Each project's IDs link, whatever project is active: an ID opens in the project whose
+issue prefix it carries. If two projects share a prefix, the active one wins. The plugin
+reads each project's prefix once, then asks `bd` about the IDs on screen in a few
+batched calls, so a note with hundreds of IDs costs a handful of `bd` runs. Links follow
+[live updates](#live-updates) for the active project; other projects' links catch up
+whenever the active project changes or you switch projects, and the pane's refresh
+icon re-checks them all. Turn links off in **Settings → Beads → Link bead IDs in notes**.
+
 ## Live updates
 
 [Beads 1.3.0](https://github.com/gastownhall/beads/releases/tag/v1.3.0) can keep an
@@ -189,6 +208,7 @@ local reader, it is still in preview, and today it refuses the default embedded 
 | `bd` binary path | `bd` | Path to the `bd` executable. If not found, use the full path from `which bd` (see Troubleshooting). |
 | Auto-refresh interval | `30` | Seconds between refreshes (`0` disables). With live updates on, how often to check for changes the journal can't see, such as a sync. |
 | Live updates | — | Shows whether the pane is following the events journal, and offers to turn it on. |
+| Link bead IDs in notes | on | Bead IDs in notes open the bead on click and show its title and status on hover. |
 | Hide assignees matching | *(empty)* | bd assignees the pane's assignee box won't suggest — one per line, `*` wildcard (e.g. `harness-*`). The × on a suggestion adds its name here. |
 
 ## Troubleshooting
