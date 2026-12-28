@@ -16,14 +16,18 @@ import {
 	bdAssigneeNames,
 	bdBlocked,
 	bdByStatus,
+	bdCommentAdd,
 	bdComments,
 	bdCount,
 	bdCreate,
+	bdDepAdd,
 	bdDepList,
+	bdDepRemove,
+	bdErrorText,
+	bdIssuesById,
 	bdLabelNames,
 	bdHeadCommit,
 	bdIssuePrefix,
-	bdIssuesById,
 	bdReady,
 	bdShow,
 	bdReadyCount,
@@ -153,6 +157,45 @@ test("dep list: down = prerequisites, up = dependents, with dependency_type", { 
 
 	const up = await bdDepList(opts, blocker, "up");
 	assert.deepEqual(up.map((d) => [d.id, d.dependency_type]), [[child, "blocks"]]);
+});
+
+test("comments add stores flag-looking and multi-line text verbatim", { skip }, async () => {
+	const id = await create("comment target");
+	const texts = ["-x --status=closed", "--", "line 1\n\n- item\n`code`"];
+	for (const t of texts) await bdCommentAdd(opts, id, t);
+	assert.deepEqual((await bdComments(opts, id)).map((c) => c.text), texts);
+	assert.equal((await bdShow(opts, id))?.status, "open", "comment text must not be parsed as a flag");
+});
+
+test("dep add makes a blocks edge and dep remove drops it", { skip }, async () => {
+	const [a, b] = await Promise.all([create("dep a"), create("dep b")]);
+	const ready = async () => (await bdReady(opts, 0)).some((i) => i.id === a);
+	assert.ok(await ready(), "a starts ready");
+	await bdDepAdd(opts, a, b);
+	const down = await bdDepList(opts, a, "down");
+	assert.deepEqual(down.map((d) => [d.id, d.dependency_type]), [[b, "blocks"]]);
+	assert.ok(!(await ready()), "a blocked by open b is not ready");
+	await bdDepRemove(opts, a, b);
+	assert.deepEqual(await bdDepList(opts, a, "down"), []);
+	assert.ok(await ready(), "a is ready again");
+});
+
+test("dep add refuses a cycle or a self-dependency with bd's own message", { skip }, async () => {
+	const [a, b] = await Promise.all([create("cycle a"), create("cycle b")]);
+	await bdDepAdd(opts, a, b);
+	await assert.rejects(bdDepAdd(opts, b, a), (e) => /cycle/.test(bdErrorText(e)));
+	await assert.rejects(bdDepAdd(opts, a, a), (e) => /self-dependency/.test(bdErrorText(e)));
+	assert.deepEqual(await bdDepList(opts, b, "down"), [], "the refused edge was not stored");
+});
+
+test("dep add stores an edge to a missing id that dep list hides; bdIssuesById tells real ids apart", { skip }, async () => {
+	const [a, b] = await Promise.all([create("typed a"), create("typed b")]);
+	const hash = b.slice(b.indexOf("-") + 1);
+	// Pin the bd behaviour the editor guards against: the edge is stored, but invisible.
+	await bdDepAdd(opts, a, `zz-${hash}`);
+	assert.deepEqual(await bdDepList(opts, a, "down"), []);
+	// Only the exact, existing id comes back: not a wrong prefix, not a bare hash.
+	assert.deepEqual((await bdIssuesById(opts, [b, `zz-${hash}`, hash])).map((i) => i.id), [b]);
 });
 
 test("lineage over real bd keeps every edge of a diamond, oriented prerequisite -> dependent", { skip }, async () => {

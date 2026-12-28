@@ -35,6 +35,21 @@ export class BdError extends Error {
 	}
 }
 
+/**
+ * What to show the user for a failed bd call: bd's own `Error: …` line when
+ * it printed one. The BdError message also carries the whole command line,
+ * which for a comment repeats the comment.
+ */
+export function bdErrorText(e: unknown): string {
+	if (!(e instanceof BdError)) return String(e instanceof Error ? e.message : e);
+	const err = e.stderr
+		.split("\n")
+		.map((l) => l.trim())
+		.filter((l) => l.startsWith("Error:"))
+		.pop();
+	return err ? err.slice("Error:".length).trim() : e.message;
+}
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_BUFFER = 16 * 1024 * 1024; // 16 MB — plenty for JSON of a large repo
 
@@ -271,6 +286,12 @@ export async function bdByStatus(
 		],
 		opts,
 	);
+	return parseIssues(stdout);
+}
+
+/** `bd list --json --limit 0` — every issue that isn't closed (the blocker picker's choices). */
+export async function bdListOpen(opts: BdOptions): Promise<BeadIssue[]> {
+	const { stdout } = await run(["list", "--json", "--no-pager", "--limit", "0"], opts);
 	return parseIssues(stdout);
 }
 
@@ -541,6 +562,39 @@ export async function bdComments(
 export function parseComments(stdout: string): BdComment[] {
 	const parsed = parseJson(stdout, "comments");
 	return Array.isArray(parsed) ? (parsed as BdComment[]) : [];
+}
+
+/** `bd comments add -- <id> <text>` — append a comment (markdown) to an issue. */
+export async function bdCommentAdd(opts: BdOptions, id: string, text: string): Promise<void> {
+	await run(buildCommentAddArgs(id, text), opts);
+	invalidateReadCache();
+}
+
+/**
+ * The argv for `bd comments add`. The text is positional, so it goes after
+ * `--` with the id: text starting with `-` is then never parsed as a flag.
+ */
+export function buildCommentAddArgs(id: string, text: string): string[] {
+	return ["comments", "add", "--", id, text];
+}
+
+/** `bd dep add --type=blocks -- <id> <blocker>` — `id` becomes blocked by `blocker`. */
+export async function bdDepAdd(opts: BdOptions, id: string, blocker: string): Promise<void> {
+	await run(buildDepArgs("add", id, blocker), opts);
+	invalidateReadCache();
+}
+
+/** `bd dep remove -- <id> <dependsOn>` — drop the edge from `id` to `dependsOn`. */
+export async function bdDepRemove(opts: BdOptions, id: string, dependsOn: string): Promise<void> {
+	await run(buildDepArgs("remove", id, dependsOn), opts);
+	invalidateReadCache();
+}
+
+/** The argv for `bd dep add|remove`, both ids after `--`. */
+export function buildDepArgs(op: "add" | "remove", id: string, dependsOn: string): string[] {
+	return op === "add"
+		? ["dep", "add", "--type=blocks", "--", id, dependsOn]
+		: ["dep", "remove", "--", id, dependsOn];
 }
 
 /** Cheap probe used to validate settings: `bd --version`. */

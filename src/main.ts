@@ -496,6 +496,13 @@ export default class BeadsPlugin extends Plugin {
 			.filter((v): v is BeadLineageView => v instanceof BeadLineageView);
 	}
 
+	/** An editor wrote to these beads in `project`: their open editors re-read. */
+	beadsWritten(project: string, ids: readonly string[]): void {
+		if (ids.length === 0) return;
+		const set = new Set(ids);
+		for (const ed of this.editors()) ed.onOwnWrite(project, set);
+	}
+
 	/** Manual refresh: re-read the panes and counts, and re-check bead links in notes. */
 	refreshAll(): void {
 		this.refreshViews();
