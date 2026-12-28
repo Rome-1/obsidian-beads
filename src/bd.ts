@@ -600,26 +600,12 @@ async function readJournalAfter(
 			opts,
 		));
 	} catch (e) {
-		// Exit 1 with the truncation payload on stdout (pretty-printed JSON).
-		const cause = e instanceof BdError ? (e.cause as { stdout?: unknown }) : undefined;
-		const out = typeof cause?.stdout === "string" ? cause.stdout : "";
-		try {
-			const d = JSON.parse(out) as { code?: string; head?: number };
-			if (d.code === "events_journal_truncated" && typeof d.head === "number") {
-				return { kind: "truncated", head: d.head };
-			}
-		} catch {
-			/* not the truncation payload */
-		}
+		const head = truncatedHead(e);
+		if (head !== null) return { kind: "truncated", head };
 		throw e;
 	}
-	// TODO(1): these two parses bypass `parseJson`, so they don't unwrap bd's v2
-	// envelope (BD_JSON_ENVELOPE=1, the default in bd 2.0). `bd events` needs
-	// bd >= 1.3.0, which isn't installed here, so the enveloped shape of a JSONL
-	// stream and of the truncation payload is unverified — fix once it can be
-	// checked against a real binary instead of guessed. Same for `parseRecord`
-	// in journal.ts. (`bd vc status --json` is already confirmed to wrap, so
-	// `bdHeadCommit` goes through `parseJson`.)
+	// One bare JSON record per line. BD_JSON_ENVELOPE=1 wraps only the
+	// truncation payload, never the records, so they skip `parseJson`.
 	const lines = stdout.trim().split("\n").filter((l) => l.startsWith("{"));
 	if (lines.length === 0) return { kind: "none" };
 	const last = JSON.parse(lines[lines.length - 1]) as { seq?: number };
@@ -627,34 +613,50 @@ async function readJournalAfter(
 }
 
 /**
+ * The head seq from a failed `bd events tail --json`, if it failed because the
+ * checkpoint is below the retained window. bd exits 1 and prints
+ * `{"code": "events_journal_truncated", "since", "floor", "head"}` on stdout,
+ * inside the `data` envelope when BD_JSON_ENVELOPE=1. Exported for unit tests.
+ */
+export function truncatedHead(e: unknown): number | null {
+	const cause = e instanceof BdError ? (e.cause as { stdout?: unknown }) : undefined;
+	if (typeof cause?.stdout !== "string") return null;
+	try {
+		const d = unwrapEnvelope(JSON.parse(cause.stdout)) as { code?: unknown; head?: unknown } | null;
+		if (d?.code === "events_journal_truncated" && typeof d.head === "number") return d.head;
+	} catch {
+		/* not the truncation payload */
+	}
+	return null;
+}
+
+/**
  * The highest journal seq, without reading the whole journal (it can hold
  * 100k+ records). bd has no "head" query, so gallop with one-record probes
- * until one comes back empty, bisect down to a small window, then read that
- * window. About 2·log2(head / 2048) cheap calls, run once per (re)start.
+ * until one comes back empty, then bisect down to the head. Every read is a
+ * single record: a wider final read can hold thousands of full issues and
+ * overflow the output cap. About 2·log2(head) cheap calls, once per (re)start.
  */
 export async function bdJournalHead(opts: BdOptions): Promise<number> {
-	const WINDOW = 2048;
 	const first = await readJournalAfter(opts, 0, 1);
 	if (first.kind === "truncated") return first.head;
 	if (first.kind === "none") return 0;
 	let lo = first.seq; // a seq known to exist
 	let hi = 0; // a checkpoint known to have nothing after it
-	for (let s = Math.max(WINDOW, lo); !hi; s *= 2) {
+	for (let s = lo; !hi; s *= 2) {
 		const p = await readJournalAfter(opts, s, 1);
 		if (p.kind === "truncated") return p.head;
 		if (p.kind === "none") hi = s;
 		else lo = p.seq;
 	}
-	while (hi - lo > WINDOW) {
+	while (lo < hi) {
 		const mid = Math.floor((lo + hi) / 2);
 		const p = await readJournalAfter(opts, mid, 1);
 		if (p.kind === "truncated") return p.head;
 		if (p.kind === "none") hi = mid;
 		else lo = p.seq;
 	}
-	const tail = await readJournalAfter(opts, lo - 1, hi - lo + 1);
-	if (tail.kind === "truncated") return tail.head;
-	return tail.kind === "record" ? tail.seq : lo;
+	return lo;
 }
 
 /**
