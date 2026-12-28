@@ -22,6 +22,8 @@ import {
 	bdDepList,
 	bdLabelNames,
 	bdHeadCommit,
+	bdIssuePrefix,
+	bdIssuesById,
 	bdReady,
 	bdShow,
 	bdReadyCount,
@@ -254,6 +256,24 @@ test("filter dropdown options come from real bd output", { skip }, async () => {
 	assert.equal(assignees[0], "alice", "most-assigned first");
 	assert.ok(labels.includes("fx") && labels.includes("fy"), labels.join(","));
 	for (const t of ["task", "bug", "feature", "epic"]) assert.ok(types.includes(t), t);
+});
+
+// --- bead links in notes ------------------------------------------------------
+
+test("bead links: the prefix, and exactly the listed beads that exist, closed included", { skip }, async () => {
+	assert.equal(await bdIssuePrefix(opts), "it");
+	const parent = await create("linked parent");
+	const child = (JSON.parse(bd("create", "--title=linked child", "--parent", parent, "--json")) as { id: string }).id;
+	assert.equal(child, `${parent}.1`);
+	await bdUpdate(opts, child, { status: "closed" });
+	const asked = [parent, child, "it-zzzzzz", parent.slice(0, -1)];
+	for (const read of [() => bdIssuesById(opts, asked), () => withEnvelope(() => bdIssuesById(opts, asked))]) {
+		const found = (await read()).map((i) => [i.id, i.status, i.title]).sort();
+		assert.deepEqual(found, [
+			[parent, "open", "linked parent"],
+			[child, "closed", "linked child"],
+		]);
+	}
 });
 
 // --- bd v2 JSON envelope -------------------------------------------------------

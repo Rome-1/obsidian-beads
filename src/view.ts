@@ -545,7 +545,7 @@ export class BeadsView extends ItemView {
 		setIcon(refreshBtn, "refresh-cw");
 		refreshBtn.onclick = () => {
 			if (this.showFilters) void this.loadOptions();
-			this.plugin.refreshViews();
+			this.plugin.refreshAll();
 		};
 
 		const notice = root.createDiv({ cls: "beads-empty" });

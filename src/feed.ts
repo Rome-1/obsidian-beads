@@ -1,9 +1,9 @@
-import { ChildProcess, spawn } from "child_process";
-import { FSWatcher, watch } from "fs";
+import { type ChildProcess, spawn } from "child_process";
+import { type FSWatcher, watch } from "fs";
 import { join } from "path";
 import {
 	BdError,
-	BdOptions,
+	type BdOptions,
 	bdHeadCommit,
 	bdJournalEnabled,
 	bdJournalHead,
@@ -12,7 +12,7 @@ import {
 	parseBdVersion,
 	versionAtLeast,
 } from "./bd";
-import { JournalRecord, parseRecord } from "./journal";
+import { type JournalRecord, parseRecord } from "./journal";
 
 /**
  * How the plugin learns that beads changed.
@@ -98,7 +98,13 @@ export class BeadsFeed {
 	private failures = 0;
 	private retryTimer: number | null = null;
 
-	constructor(private host: FeedHost) {}
+	// An explicit field (not a parameter property) so Node's type stripping
+	// can load this module in tests.
+	private host: FeedHost;
+
+	constructor(host: FeedHost) {
+		this.host = host;
+	}
 
 	get current(): FeedStatus {
 		return this.status;
@@ -230,15 +236,21 @@ export class BeadsFeed {
 	// --- journal ---------------------------------------------------------
 
 	private async startJournal(opts: BdOptions, gen: number): Promise<void> {
+		// Probe into locals: a superseded start must not overwrite the
+		// checkpoint of the project that replaced it.
+		let head: number;
+		let commit: string;
 		try {
-			this.lastSeq = await bdJournalHead(opts);
-			this.lastCommit = await bdHeadCommit(opts);
+			head = await bdJournalHead(opts);
+			commit = await bdHeadCommit(opts);
 		} catch (e) {
 			if (gen !== this.gen) return;
 			this.startPolling(true, `Couldn't read the events journal: ${(e as Error).message}`);
 			return;
 		}
 		if (gen !== this.gen) return;
+		this.lastSeq = head;
+		this.lastCommit = commit;
 		this.failures = 0;
 		this.recordsSinceBeat = 0;
 		this.spawnFollow(opts, gen);
@@ -291,11 +303,13 @@ export class BeadsFeed {
 			process.platform === "win32"
 				? spawn(opts.bdPath, args, {
 						cwd: opts.cwd,
+						env: opts.env,
 						windowsHide: true,
 						stdio: ["ignore", "pipe", "pipe"],
 					})
 				: spawn("/bin/sh", ["-c", FOLLOW_WATCHDOG, "sh", opts.bdPath, ...args], {
 						cwd: opts.cwd,
+						env: opts.env,
 						stdio: ["pipe", "pipe", "pipe"],
 					});
 		this.child = child;
@@ -355,8 +369,9 @@ export class BeadsFeed {
 			// missing, so rebuild from current state and follow from the head.
 			// If the head can't be read, fall through to the backoff below.
 			try {
-				this.lastSeq = await bdJournalHead(opts);
+				const head = await bdJournalHead(opts);
 				if (gen !== this.gen) return;
+				this.lastSeq = head;
 				invalidateReadCache();
 				this.host.onRebuild("journal truncated");
 				this.spawnFollow(opts, gen);

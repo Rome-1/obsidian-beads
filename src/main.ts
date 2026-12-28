@@ -25,11 +25,13 @@ import {
 	VIEW_TYPE_BEADS_EDITOR,
 	VIEW_TYPE_BEADS_LINEAGE,
 } from "./types";
-import { BdError, BdOptions, bdCreate, bdReadyCount, invalidateReadCache } from "./bd";
+import { BdError, BdOptions, bdCreate, bdIssuePrefix, bdIssuesById, bdReadyCount, invalidateReadCache } from "./bd";
 import { draftFromSelection, replacementText, trimSelection } from "./selection";
 import { currentRange, overlapsPending, pendingField, trackEffect, untrackEffect } from "./pending";
 import type { EditorView } from "@codemirror/view";
 import { registerBeadsCodeBlock } from "./codeblock";
+import { BeadIndex } from "./beadid";
+import { BeadLinks } from "./beadlinks";
 import { BeadsFeed, FeedStatus } from "./feed";
 import { JournalRecord, affectsCounts } from "./journal";
 import { parsePatterns, parseSavedAssignees } from "./filter";
@@ -68,6 +70,23 @@ export default class BeadsPlugin extends Plugin {
 	private unloaded = false;
 	/** Cancels queued and running creates from a selection when the plugin unloads. */
 	private readonly createAbort = new AbortController();
+	/** Which bead IDs in notes are real, for linking them. */
+	readonly beadIndex = new BeadIndex({
+		projects: () => this.settings.projects.map((p) => p.name),
+		activeProject: () => this.settings.activeProject,
+		readPrefix: (name, signal) => bdIssuePrefix({ ...this.requireBdOptions(name), signal }),
+		readIssues: (name, ids, signal) => bdIssuesById({ ...this.requireBdOptions(name), signal }, ids),
+		delay: (fn, ms) => {
+			const t = window.setTimeout(fn, ms);
+			return () => window.clearTimeout(t);
+		},
+		now: () => Date.now(),
+		prefixesChanged: () => this.rerenderNotes(),
+	});
+	private linksOn = true;
+	/** The bd path and projects the bead index's prefixes were read with. */
+	private linkSourceLoaded = "";
+	private prefixTimer: number | null = null;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -151,13 +170,17 @@ export default class BeadsPlugin extends Plugin {
 		this.addCommand({
 			id: "refresh",
 			name: "Refresh pane",
-			callback: () => this.refreshViews(),
+			callback: () => this.refreshAll(),
 		});
 
 		this.addSettingTab(new BeadsSettingTab(this.app, this));
 
 		registerBeadsCodeBlock(this);
 		this.registerEditorExtension(pendingField);
+		this.linksOn = this.settings.beadLinks;
+		this.linkSourceLoaded = this.linkSource();
+		void this.beadIndex.loadPrefixes();
+		this.addChild(new BeadLinks(this));
 
 		this.statusBarEl = this.addStatusBarItem();
 		this.statusBarEl.addClass("beads-statusbar");
@@ -182,7 +205,8 @@ export default class BeadsPlugin extends Plugin {
 		this.unloaded = true;
 		this.createAbort.abort();
 		this.feed.stop();
-		for (const t of [this.countsTimer, this.restartTimer, this.embedTimer]) {
+		this.beadIndex.dispose();
+		for (const t of [this.countsTimer, this.restartTimer, this.embedTimer, this.prefixTimer]) {
 			if (t !== null) window.clearTimeout(t);
 		}
 	}
@@ -222,8 +246,37 @@ export default class BeadsPlugin extends Plugin {
 		}
 	}
 
+	private linkSource(): string {
+		return JSON.stringify([this.settings.bdPath, this.settings.projects]);
+	}
+
+	/**
+	 * Re-read prefixes and forget known IDs after a project or bd path change.
+	 * Debounced, since settings text fields save on every keystroke.
+	 */
+	private reloadLinkPrefixes(): void {
+		this.linkSourceLoaded = this.linkSource();
+		if (this.prefixTimer !== null) window.clearTimeout(this.prefixTimer);
+		this.prefixTimer = window.setTimeout(() => {
+			this.prefixTimer = null;
+			this.beadIndex.invalidate();
+			void this.beadIndex.loadPrefixes();
+		}, 600);
+	}
+
+	private requireBdOptions(name: string): BdOptions {
+		const opts = this.bdOptions(name);
+		if (!opts) throw new BdError(`Project "${name}" has no bd database.`);
+		return opts;
+	}
+
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
+		if (this.linkSource() !== this.linkSourceLoaded) this.reloadLinkPrefixes();
+		if (this.settings.beadLinks !== this.linksOn) {
+			this.linksOn = this.settings.beadLinks;
+			this.rerenderNotes();
+		}
 		// A new root is a different workspace (and journal): start over.
 		if (this.activeRoot() !== this.feedRoot) this.restartFeed();
 		for (const view of this.panes()) view.onProjectsChange();
@@ -243,6 +296,9 @@ export default class BeadsPlugin extends Plugin {
 		for (const view of this.panes()) view.onProjectsChange();
 		this.renderStatusBar();
 		this.restartFeed(0);
+		// Shared prefixes open in the active project.
+		this.beadIndex.invalidate();
+		this.beadIndex.applyOwnership();
 	}
 
 	/** A project was renamed in settings: open editors and lineage views follow it. */
@@ -440,7 +496,15 @@ export default class BeadsPlugin extends Plugin {
 			.filter((v): v is BeadLineageView => v instanceof BeadLineageView);
 	}
 
-	/** Re-read every open Beads pane and the counts (manual refresh, own writes). */
+	/** Manual refresh: re-read the panes and counts, and re-check bead links in notes. */
+	refreshAll(): void {
+		this.refreshViews();
+		this.beadIndex.invalidate();
+		// A prefix that failed to read (bd missing, store broken) gets another chance.
+		void this.beadIndex.loadPrefixes();
+	}
+
+	/** Re-read every open Beads pane and the counts (own writes; refreshAll for a manual refresh). */
 	refreshViews(): void {
 		invalidateReadCache();
 		// Each pane re-reads its own counts.
@@ -472,6 +536,7 @@ export default class BeadsPlugin extends Plugin {
 		const ids = new Set(recs.map((r) => r.issue_id));
 		for (const ed of this.editors()) ed.onExternalChange(ids);
 		this.scheduleEmbeds();
+		this.beadIndex.applyRecords(this.settings.activeProject, recs);
 	}
 
 	private onRebuild(reason: string): void {
@@ -481,6 +546,8 @@ export default class BeadsPlugin extends Plugin {
 		// storm); editors follow real changes only.
 		if (reason === "timer") return;
 		this.scheduleEmbeds();
+		// Other projects have no feed, so this is also when their links catch up.
+		this.beadIndex.invalidate();
 		if (reason !== "change") {
 			for (const ed of this.editors()) ed.onExternalChange(null);
 		}
@@ -527,6 +594,17 @@ export default class BeadsPlugin extends Plugin {
 			this.countsAgain = false;
 			void this.loadCounts();
 		}
+	}
+
+	/**
+	 * Re-render open notes in reading view, so turning bead links on or off
+	 * shows at once (Live Preview follows the index's change event).
+	 */
+	private rerenderNotes(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+			if (leaf.view instanceof MarkdownView) leaf.view.previewMode.rerender(true);
+		}
+		this.beadIndex.notify();
 	}
 
 	/** Re-render on-screen `beads` code blocks, at most twice a second. */
