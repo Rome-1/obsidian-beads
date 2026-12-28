@@ -51,7 +51,8 @@ const RENDERER_DESC =
 	"Lets other installed plugins, such as Dataview, run on bead descriptions and comments, and lets bead text embed notes from this vault. Anyone who can write to the beads database, including by sync, can then run code in Obsidian. Turn it on only if you trust everyone who writes to it.";
 const LINKS_DESC =
 	"Bead IDs in your notes (like demo-a1b) open the bead when clicked and show its title and status on hover, in reading view and Live Preview. IDs of every project link, each to its own project.";
-const PROJECTS_DESC = "Enter the project folder or its .beads/ folder. Check bd version runs bd --version from the entered folder.";
+const PROJECTS_DESC =
+	"Enter the project folder or its .beads/ folder. Find projects adds any bd project in this vault's folder, the folders above it, or two levels of folders inside it. Check bd version runs bd --version from the entered folder.";
 
 export class BeadsSettingTab extends PluginSettingTab {
 	constructor(
@@ -103,6 +104,7 @@ export class BeadsSettingTab extends PluginSettingTab {
 						desc: PROJECTS_DESC,
 						render: (setting) => {
 							this.errorEl = setting.descEl.createDiv({ cls: "beads-settings-error" });
+							setting.addButton((btn) => btn.setButtonText("Find projects").onClick(() => this.findProjects()));
 						},
 					},
 					...this.draft.map((p) => ({ name: "", render: (row: Setting) => this.renderProject(row, p) })),
@@ -200,9 +202,9 @@ export class BeadsSettingTab extends PluginSettingTab {
 		this.errorEl = containerEl.createDiv({ cls: "beads-settings-error" });
 		this.resetDraft();
 		this.renderProjects();
-		new Setting(containerEl).addButton((btn) =>
-			btn.setButtonText("Add project").onClick(() => this.addProject()),
-		);
+		new Setting(containerEl)
+			.addButton((btn) => btn.setButtonText("Find projects").onClick(() => this.findProjects()))
+			.addButton((btn) => btn.setButtonText("Add project").onClick(() => this.addProject()));
 	}
 
 	/** The project list being edited, and each row's name as last saved (null: never saved). */
@@ -232,6 +234,25 @@ export class BeadsSettingTab extends PluginSettingTab {
 				}),
 			);
 		}
+	}
+
+	/** Add the workspaces found around the vault and save the list. */
+	private async findProjects(): Promise<void> {
+		// A row with a bad name isn't saved yet; rereading the list would drop it.
+		if (projectsError(this.draft)) {
+			new Notice("Beads: fix the project list first.");
+			return;
+		}
+		const added = await this.plugin.findProjects();
+		if (added.length === 0) {
+			new Notice("Beads: no new projects found in, above or inside this vault's folder.");
+			return;
+		}
+		await this.plugin.saveSettings();
+		new Notice(`Beads: added ${added.map((p) => p.name).join(", ")}.`);
+		this.resetDraft();
+		this.renderProjects();
+		this.renderActive();
 	}
 
 	private async addProject(): Promise<void> {

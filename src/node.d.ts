@@ -72,8 +72,18 @@ declare module "fs" {
 	): FSWatcher;
 }
 
+declare module "fs/promises" {
+	interface Dirent {
+		readonly name: string;
+		isDirectory(): boolean;
+	}
+	function readdir(path: string): Promise<string[]>;
+	function readdir(path: string, options: { withFileTypes: true }): Promise<Dirent[]>;
+}
+
 declare module "path" {
 	function join(...paths: string[]): string;
+	function resolve(...paths: string[]): string;
 	function basename(path: string): string;
 	function dirname(path: string): string;
 }
