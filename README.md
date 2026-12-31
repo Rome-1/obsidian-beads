@@ -89,9 +89,12 @@ Settings → Community plugins → Browse → search **"Beads"** → Install →
 
 ## Usage
 
-1. Open **Settings → Beads**, click **Add project**, and enter the project folder
-   or its `.beads/` folder. If your vault folder contains a `.beads/` database,
-   the plugin adds it for you. **Check bd version** confirms `bd` is reachable.
+1. On first run, the plugin adds every bd project it finds in your vault's folder,
+   the folders above it, and two levels of folders inside it (skipping dot-folders
+   and `node_modules`). If it found none, or yours lives elsewhere, open
+   **Settings → Beads**, click **Add project**, and enter the project folder or its
+   `.beads/` folder. **Find projects** looks again. **Check bd version** confirms
+   `bd` is reachable.
 2. Open the pane: click the **list-checks** ribbon icon, or run **"Beads: Open pane"**
    from the command palette. Switch tabs (Ready / In progress / Blocked /
    Closed) and use **Load more** to page through long lists.
@@ -212,7 +215,7 @@ local reader, it is still in preview, and today it refuses the default embedded 
 | Setting | Default | Description |
 | --- | --- | --- |
 | Active project | *(first project)* | The project the pane, status bar, and live updates follow. |
-| Projects | *(empty)* | A name and an absolute path to the project folder or its `.beads/` folder. **Check bd version** runs `bd --version` in the entered folder. |
+| Projects | *(found on first run)* | A name and an absolute path to the project folder or its `.beads/` folder. **Find projects** adds bd projects in, above, or up to two levels inside the vault's folder. **Check bd version** runs `bd --version` in the entered folder. |
 | `bd` binary path | `bd` | Path to the `bd` executable. If not found, use the full path from `which bd` (see Troubleshooting). |
 | Auto-refresh interval | `30` | Seconds between refreshes (`0` disables). With live updates on, how often to check for changes the journal can't see, such as a sync. |
 | Live updates | — | Shows whether the pane is following the events journal, and offers to turn it on. |
@@ -257,12 +260,14 @@ local reader, it is still in preview, and today it refuses the default embedded 
   in settings; only do that if you trust everyone who writes to the beads database.
   Data-controlled values are also passed after a `--` sentinel (or as
   `--flag=value`) so they can't be reparsed as `bd` flags.
-- The plugin runs `bd` against whatever `.beads/` your projects point at (including
-  an auto-detected vault-local one). It never executes anything *from* the dataset — but
-  that means you trust `bd`'s own parsing of that database, as with any `bd` invocation.
+- The plugin runs `bd` against whatever `.beads/` your projects point at, including
+  the ones it found around the vault on first run or through **Find projects**, and
+  linking bead IDs reads every project, not only the active one. It never executes
+  anything *from* the dataset — but that means you trust `bd`'s own parsing of that
+  database, as with any `bd` invocation. Remove any found project you don't want.
 - What Obsidian's plugin review flags, and why: **process execution** (`child_process`)
-  is how the plugin talks to `bd`; **filesystem access** (`fs`) checks that a project
-  folder has a `.beads/` and watches it for changes; **clipboard** is write-only, for the
+  is how the plugin talks to `bd`; **filesystem access** (`fs`) looks for `.beads/` folders around the
+  vault, checks that a project folder has one, and watches it for changes; **clipboard** is write-only, for the
   editor's copy-ID button. The plugin makes no network requests.
 - Releases are built by GitHub Actions from the tagged source, with a provenance
   attestation for `main.js` and `styles.css`. To check a download:

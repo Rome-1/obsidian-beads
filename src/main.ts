@@ -10,8 +10,7 @@ import {
 	TFile,
 	WorkspaceLeaf,
 } from "obsidian";
-import { existsSync } from "fs";
-import { join } from "path";
+import { findWorkspaces, newProjects } from "./discover";
 import {
 	BeadsSettings,
 	DEFAULT_SETTINGS,
@@ -35,7 +34,7 @@ import { BeadLinks } from "./beadlinks";
 import { BeadsFeed, FeedStatus } from "./feed";
 import { JournalRecord, affectsCounts } from "./journal";
 import { parsePatterns, parseSavedAssignees } from "./filter";
-import { BeadsProject, migrateProjects, projectFor, projectRoot } from "./projects";
+import { BeadsProject, migrateProjects, projectRoot } from "./projects";
 
 export default class BeadsPlugin extends Plugin {
 	settings!: BeadsSettings;
@@ -90,7 +89,10 @@ export default class BeadsPlugin extends Plugin {
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
-		this.detectRoot();
+		// A first run starts with the projects found around the vault.
+		if (this.settings.projects.length === 0 && (await this.findProjects()).length > 0) {
+			await this.saveData(this.settings);
+		}
 
 		this.registerView(
 			VIEW_TYPE_BEADS,
@@ -623,22 +625,26 @@ export default class BeadsPlugin extends Plugin {
 		}, 500);
 	}
 
-	/**
-	 * Auto-fill a project on first load: if there are none and the vault folder
-	 * itself contains a `.beads/`, add it. Never touches a list the user made.
-	 */
-	private detectRoot(): void {
-		if (this.settings.projects.length > 0) return;
+	/** The vault's folder on disk, or null where the vault has none (mobile). */
+	vaultPath(): string | null {
 		const adapter = this.app.vault.adapter;
-		if (adapter instanceof FileSystemAdapter) {
-			const base = adapter.getBasePath();
-			if (existsSync(join(base, ".beads"))) {
-				const p = projectFor(base, []);
-				this.settings.projects = [p];
-				this.settings.activeProject = p.name;
-				void this.saveData(this.settings);
-			}
-		}
+		return adapter instanceof FileSystemAdapter ? adapter.getBasePath() : null;
+	}
+
+	/**
+	 * Add the bd workspaces found in, above and inside the vault folder that
+	 * aren't projects yet to the settings, unsaved, and return them. With no
+	 * project before, the nearest one found becomes active.
+	 */
+	async findProjects(): Promise<BeadsProject[]> {
+		const vault = this.vaultPath();
+		if (!vault) return [];
+		const added = newProjects(this.settings.projects, await findWorkspaces(vault));
+		if (added.length === 0) return [];
+		const first = this.settings.projects.length === 0;
+		this.settings.projects = [...this.settings.projects, ...added];
+		if (first) this.settings.activeProject = added[0].name;
+		return added;
 	}
 
 	/** Ambient "● N ready" in the status bar (works even with the pane closed). */
